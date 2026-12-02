@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { partsApi, printersApi, useEtsySyncNow, useFinishPlate, useSummary, type Summary } from "../api/resources";
+import { partsApi, printersApi, useEtsySyncNow, useFinishPlate, useSummary, type Summary, useEtsyStatus, type EtsyStatus } from "../api/resources";
 import { Button, Card, Icon, btn, type IconName } from "../components/ui";
 import { LogPrintModal } from "./Dashboard";
 import { fmtDate, fmtDateTime } from "../lib/format";
@@ -81,8 +81,17 @@ const TONE = {
   info: "border-indigo-200 bg-indigo-50 text-indigo-900 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-200",
 };
 
-function alertsFrom(s: Summary): Alert[] {
+function alertsFrom(s: Summary, etsy?: EtsyStatus): Alert[] {
   const out: Alert[] = [];
+  const ls = etsy?.lastSync;
+  if (etsy?.connected && ls && !ls.ok)
+    out.push({
+      tone: "critical",
+      icon: "alert",
+      title: `Etsy sync failing${ls.lastOkAt ? ` since ${new Date(ls.lastOkAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : ""}`,
+      detail: ls.error ?? "Unknown error",
+      to: "/etsy",
+    });
   const overdue = s.orders.shipSoon.filter((o) => o.urgency === "overdue");
   const today = s.orders.shipSoon.filter((o) => o.urgency === "today");
   if (overdue.length) out.push({ tone: "critical", icon: "alert", title: `${overdue.length} order${overdue.length > 1 ? "s" : ""} past ship-by`, detail: overdue.map((o) => o.buyerName).join(", "), to: "/orders" });
@@ -117,12 +126,13 @@ export function Home() {
   const { data: printers } = printersApi.useList();
   const [logging, setLogging] = useState(false);
   const sync = useEtsySyncNow();
+  const { data: etsyStatus } = useEtsyStatus();
   const monthName = new Date().toLocaleDateString(undefined, { month: "long" });
 
   if (isLoading) return <p className="py-16 text-center text-neutral-500">Loading…</p>;
   if (error || !s) return <p className="py-16 text-center text-red-700">Couldn't load the dashboard: {(error as Error)?.message}</p>;
 
-  const alerts = alertsFrom(s);
+  const alerts = alertsFrom(s, etsyStatus);
 
   return (
     <div className="space-y-7">

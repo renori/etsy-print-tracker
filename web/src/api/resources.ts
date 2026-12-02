@@ -119,7 +119,13 @@ export function useShipReplacement() {
 }
 
 export function useEtsyStatus() {
-  return useQuery({ queryKey: ["etsy-status"], queryFn: () => api.get<{ connected: boolean }>("/etsy/status") });
+  return useQuery({ queryKey: ["etsy-status"], queryFn: () => api.get<EtsyStatus>("/etsy/status"), refetchInterval: 5 * 60_000 });
+}
+
+export interface EtsyStatus {
+  connected: boolean;
+  /** Most recent sync (the every-15-minutes one or "Sync now") and when one last worked. */
+  lastSync: { at: string; trigger: "manual" | "scheduled"; ok: boolean; error?: string; lastOkAt: string | null } | null;
 }
 
 export interface SyncResult {
@@ -160,6 +166,7 @@ export function useEtsySyncNow() {
     onSuccess: () => {
       for (const k of ["orders", "ledger", "queue", "parts", "boxes", "summary", "listing-mappings"]) qc.invalidateQueries({ queryKey: [k] });
     },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["etsy-status"] }),
   });
 }
 

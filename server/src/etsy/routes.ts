@@ -2,8 +2,8 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { db } from "../lib/db.js";
 import { codeChallengeFromVerifier, generateCodeVerifier, generateState } from "./pkce.js";
-import { isEtsyConnected } from "./client.js";
-import { syncNow } from "./sync.js";
+import { etsyFetch, isEtsyConnected } from "./client.js";
+import { getLastSync, syncNow } from "./sync.js";
 
 const TOKEN_URL = "https://api.etsy.com/v3/public/oauth/token";
 const AUTHORIZE_URL = "https://www.etsy.com/oauth/connect";
@@ -14,7 +14,7 @@ const SCOPES = "transactions_r listings_r shops_r";
 const pendingStates = new Map<string, string>();
 
 export default async function etsyRoutes(app: FastifyInstance) {
-  app.get("/etsy/status", async () => ({ connected: await isEtsyConnected() }));
+  app.get("/etsy/status", async () => ({ connected: await isEtsyConnected(), lastSync: getLastSync() }));
 
   app.get("/etsy/connect", async (req, reply) => {
     const keystring = process.env.ETSY_API_KEYSTRING;
@@ -50,7 +50,7 @@ export default async function etsyRoutes(app: FastifyInstance) {
 
     const keystring = process.env.ETSY_API_KEYSTRING!;
     const redirectUri = process.env.ETSY_REDIRECT_URI!;
-    const res = await fetch(TOKEN_URL, {
+    const res = await etsyFetch(TOKEN_URL, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
@@ -85,5 +85,5 @@ export default async function etsyRoutes(app: FastifyInstance) {
     return { connected: true };
   });
 
-  app.post("/etsy/sync-now", async () => syncNow());
+  app.post("/etsy/sync-now", async () => syncNow("manual"));
 }

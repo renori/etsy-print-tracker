@@ -1,6 +1,7 @@
 import { useEtsyStatus, useEtsySyncNow } from "../api/resources";
 
 import { btn } from "../components/ui";
+import { fmtDateTime } from "../lib/format";
 export function EtsyConnection() {
   const { data, isLoading } = useEtsyStatus();
   const { mutate: syncNow, isPending, data: syncResult, error } = useEtsySyncNow();
@@ -26,6 +27,15 @@ export function EtsyConnection() {
           </button>
           {syncResult != null && <p role="status" className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">{syncResult.message}</p>}
           {error && <p className="mt-2 text-sm text-red-600">{(error as Error).message}</p>}
+          {data.lastSync && (
+            <div className={`mt-3 rounded-lg border p-2.5 text-sm ${data.lastSync.ok ? "border-emerald-200 text-neutral-700 dark:border-emerald-800 dark:text-neutral-300" : "border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"}`}>
+              <div>
+                Last {data.lastSync.trigger === "scheduled" ? "automatic" : "manual"} sync {fmtDateTime(data.lastSync.at)}: {data.lastSync.ok ? "worked" : "failed"}
+              </div>
+              {!data.lastSync.ok && <div className="mt-0.5">{data.lastSync.error}</div>}
+              {!data.lastSync.ok && data.lastSync.lastOkAt && <div className="mt-0.5 text-xs">Last successful sync: {fmtDateTime(data.lastSync.lastOkAt)}</div>}
+            </div>
+          )}
         </div>
       ) : (
         <div className="rounded border border-amber-200 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/30">

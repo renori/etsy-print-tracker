@@ -417,7 +417,32 @@ export async function backfillShipInfo(limit = 60) {
   return filled;
 }
 
-export async function syncNow() {
+export interface SyncRun {
+  at: string;
+  trigger: "manual" | "scheduled";
+  ok: boolean;
+  error?: string;
+}
+let lastSync: SyncRun | null = null;
+let lastOk: string | null = null;
+/** The most recent sync (manual or every-15-minutes) and when one last succeeded. */
+export const getLastSync = () => (lastSync ? { ...lastSync, lastOkAt: lastOk } : null);
+
+/** One full sync, recording how it went so the app can show background failures too. */
+export async function syncNow(trigger: SyncRun["trigger"] = "manual") {
+  const at = new Date().toISOString();
+  try {
+    const result = await runSync();
+    lastSync = { at, trigger, ok: true };
+    lastOk = at;
+    return result;
+  } catch (err) {
+    lastSync = { at, trigger, ok: false, error: err instanceof Error ? err.message : String(err) };
+    throw err;
+  }
+}
+
+async function runSync() {
   const receipts = await syncReceipts();
   const openOrders = await syncOpenOrders();
   const shippedOnEtsy = await syncShippedReceipts();
@@ -437,7 +462,7 @@ export function startEtsySyncJob() {
   cron.schedule("*/15 * * * *", async () => {
     try {
       if (!(await isEtsyConnected())) return;
-      await syncNow();
+      await syncNow("scheduled");
     } catch (err) {
       console.error("[etsy-sync] failed:", err);
     }
