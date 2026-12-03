@@ -17,6 +17,30 @@ function totals(orders: { etsyGross: number | null; netProfit: number | null }[]
   };
 }
 
+/** Schedule C line 13 (depreciation / Section 179): equipment and software bought for the business. */
+const isCapital = (e: { scheduleCLine: string | null }) => /depreciation|section 179|sec\.? 179|line 13\b/i.test(e.scheduleCLine ?? "");
+
+/**
+ * The whole business, not order by order: Etsy earnings (after fees and
+ * tax) − order labels − deductible expenses − mileage deduction. Per-order
+ * production estimates are left out: actual filament/boxes/supplies are in
+ * expenses already, and they include your own labor.
+ */
+function businessProfit(
+  orders: { etsyEarnings: number | null; labelCost: number | null }[],
+  expenses: { cost: number; deductible: boolean; scheduleCLine: string | null }[],
+  mileageDeduction: number,
+) {
+  const earnings = orders.reduce((s, o) => s + (o.etsyEarnings ?? 0), 0);
+  const labels = orders.reduce((s, o) => s + (o.etsyEarnings != null ? (o.labelCost ?? 0) : 0), 0);
+  const deductible = expenses.filter((e) => e.deductible);
+  const capital = deductible.filter(isCapital).reduce((s, e) => s + e.cost, 0);
+  const otherExpenses = deductible.filter((e) => !isCapital(e)).reduce((s, e) => s + e.cost, 0);
+  const beforeCapital = earnings - labels - otherExpenses - mileageDeduction;
+  const r = (n: number) => Math.round(n * 100) / 100;
+  return { earnings: r(earnings), labels: r(labels), expenses: r(otherExpenses), capital: r(capital), mileage: r(mileageDeduction), beforeCapital: r(beforeCapital), profit: r(beforeCapital - capital) };
+}
+
 /** Everything the home dashboard shows, in one request. */
 export default async function summaryRoutes(app: FastifyInstance) {
   app.get("/summary", async () => {
@@ -123,6 +147,11 @@ export default async function summaryRoutes(app: FastifyInstance) {
           expenses: exp(yearStart),
           miles,
           mileageDeduction: trips.reduce((s, t) => s + t.miles * t.ratePerMile, 0),
+          business: businessProfit(
+            shipped.filter((o) => inRange(o.shippedAt, yearStart)),
+            expenses.filter((e) => inRange(e.date, yearStart)),
+            trips.reduce((s, t) => s + t.miles * t.ratePerMile, 0),
+          ),
         },
       },
       recentShipped: shipped

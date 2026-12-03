@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { partsApi, printersApi, useEtsySyncNow, useFinishPlate, useSummary, type Summary, useEtsyStatus, type EtsyStatus } from "../api/resources";
 import { Button, Card, Icon, btn, type IconName } from "../components/ui";
 import { LogPrintModal } from "./Dashboard";
-import { fmtDate, fmtDateTime } from "../lib/format";
+import { fmtDate, fmtDateTime, fmtMoney } from "../lib/format";
 
 const money = (n: number) =>
   Math.abs(n) >= 10_000 ? `$${(n / 1000).toFixed(1)}K` : `$${n.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
@@ -117,6 +117,46 @@ function alertsFrom(s: Summary, etsy?: EtsyStatus): Alert[] {
   if (finished.length) out.push({ tone: "info", icon: "printer", title: `${finished.length} plate${finished.length > 1 ? "s" : ""} ready to take off`, detail: finished.map((p) => p.printer ?? "Printer").join(", "), to: "/queue" });
   if (s.orders.replacementsOpen) out.push({ tone: "info", icon: "refresh", title: `${s.orders.replacementsOpen} replacement${s.orders.replacementsOpen > 1 ? "s" : ""} to send`, detail: "Not shipped yet", to: "/replacements" });
   return out;
+}
+
+/** The whole business for the year: what's left after every expense, capital purchases shown apart. */
+function BusinessProfit({ b, year }: { b: Summary["money"]["yearToDate"]["business"]; year: number }) {
+  const line = (label: string, v: number, sign = "−") => (
+    <div className="flex justify-between gap-3">
+      <dt className="text-neutral-500">{label}</dt>
+      <dd className="tabular-nums">
+        {sign}
+        {fmtMoney(Math.abs(v))}
+      </dd>
+    </div>
+  );
+  return (
+    <Card>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <div>
+          <div className="text-xs font-semibold tracking-wide text-neutral-500 uppercase">Business profit · {year} so far</div>
+          <div className={`text-2xl font-semibold tabular-nums ${b.profit < 0 ? "text-red-700 dark:text-red-400" : ""}`}>{b.profit < 0 ? `−${money(-b.profit)}` : money(b.profit)}</div>
+        </div>
+        {b.capital > 0 && (
+          <div className="text-right text-sm">
+            <div className="text-neutral-500">Before capital purchases</div>
+            <div className="font-semibold tabular-nums">{b.beforeCapital < 0 ? `−${money(-b.beforeCapital)}` : money(b.beforeCapital)}</div>
+          </div>
+        )}
+      </div>
+      <dl className="mt-3 space-y-1 text-sm">
+        {line("Etsy earnings (after Etsy fees and sales tax)", b.earnings, "")}
+        {line("Shipping labels on orders", b.labels)}
+        {line("Expenses (deductible)", b.expenses)}
+        {b.capital > 0 && line("Capital purchases: equipment and software (Sch. C line 13)", b.capital)}
+        {line("Mileage deduction", b.mileage)}
+      </dl>
+      <p className="mt-2 text-xs text-neutral-500">
+        Everything deducted in full this year. Per-order production estimates aren't subtracted again: your filament, boxes and supplies are already in
+        Expenses, and the estimates include your own labor.
+      </p>
+    </Card>
+  );
 }
 
 export function Home() {
@@ -296,7 +336,9 @@ export function Home() {
           <div className="mb-2 text-xs font-semibold tracking-wide text-neutral-500 uppercase">{new Date().getFullYear()} so far</div>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm md:grid-cols-4">
             <div>
-              <dt className="text-neutral-500">Net profit</dt>
+              <dt className="text-neutral-500" title="Each order's earnings minus its label and production cost. Expenses aren't taken out.">
+                Order net profit
+              </dt>
               <dd className="text-lg font-semibold tabular-nums">{money(s.money.yearToDate.net)}</dd>
             </div>
             <div>
@@ -315,6 +357,7 @@ export function Home() {
             </div>
           </dl>
         </Card>
+        <BusinessProfit b={s.money.yearToDate.business} year={new Date().getFullYear()} />
       </Section>
 
       {/* Recent */}

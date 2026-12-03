@@ -200,7 +200,16 @@ export interface Summary {
     boxAlerts: { name: string; onHand: number; need: number; reorderAt: number | null; short: boolean; low: boolean }[];
   };
   money: Record<"thisMonth" | "lastMonth", { count: number; gross: number; net: number; expenses: number }> & {
-    yearToDate: { count: number; gross: number; net: number; expenses: number; miles: number; mileageDeduction: number };
+    yearToDate: {
+      count: number;
+      gross: number;
+      net: number;
+      expenses: number;
+      miles: number;
+      mileageDeduction: number;
+      /** Whole-business view: earnings − labels − deductible expenses − mileage; capital purchases (line 13) shown apart. */
+      business: { earnings: number; labels: number; expenses: number; capital: number; mileage: number; beforeCapital: number; profit: number };
+    };
   };
   recentShipped: { id: string; etsyOrderId: string; buyerName: string; shippedAt: string; net: number | null; items: string }[];
   etsy: { connected: boolean; lastLedgerAt: string | null };
