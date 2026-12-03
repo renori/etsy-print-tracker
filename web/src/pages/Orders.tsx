@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
 import { boxesApi, ordersApi, usePackOrders, useShipOrders } from "../api/resources";
 import type { Box, Order, OrderStatus } from "../api/types";
-import { fmtDate } from "../lib/format";
+import { fmtDate, fmtMoney } from "../lib/format";
 import { Button, EtsyOrderLink, Icon, PageHeader, inputClass } from "../components/ui";
 import { ExportQuote } from "../components/ExportQuote";
 import { OrderPartsEditor } from "../components/OrderPartsEditor";
+import { SaleEstimate } from "../components/SaleEstimate";
 
 const STATUS_LABEL: Record<OrderStatus, string> = {
   NEEDS_PRINTING: "Needs printing",
@@ -63,6 +64,7 @@ export function Orders() {
   const handled = open.filter((o) => o.packed && o.labelBought);
   const todo = open.filter((o) => !(o.packed && o.labelBought));
   const selectedOrders = open.filter((o) => selected.has(o.id));
+  const estNet = open.reduce((a, o) => (o.saleEstimate?.net != null ? { sum: a.sum + o.saleEstimate.net, count: a.count + 1 } : a), { sum: 0, count: 0 });
   const summary = useMemo(() => summarize(selectedOrders, boxes ?? []), [selectedOrders, boxes]);
 
   function toggle(id: string) {
@@ -78,7 +80,9 @@ export function Orders() {
     <div>
       <PageHeader
         title="Active Orders"
-        subtitle={`${todo.length} to handle · ${unpacked.length} to pack${handled.length ? ` · ${handled.length} ready to drop off` : ""}`}
+        subtitle={`${todo.length} to handle · ${unpacked.length} to pack${handled.length ? ` · ${handled.length} ready to drop off` : ""}${
+          estNet.count ? ` · ≈ ${fmtMoney(estNet.sum)} est. net${estNet.count < open.length ? ` (${estNet.count} of ${open.length} orders)` : ""}` : ""
+        }`}
         actions={
           <>
             {selected.size > 0 && (
@@ -337,6 +341,7 @@ function OrderCard({
         </div>
       </label>
       {!handled && <OrderPartsEditor order={order} />}
+      <SaleEstimate order={order} />
       {!order.labelBought && <ExportQuote order={order} onUpdate={onUpdate} />}
       <div
         className={`grid grid-cols-2 gap-2 border-t p-3 ${handled ? "border-neutral-200 sm:grid-cols-2 dark:border-neutral-800" : "border-neutral-100 sm:grid-cols-[1fr_1fr_auto_auto] dark:border-neutral-800"}`}

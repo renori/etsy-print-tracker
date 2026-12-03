@@ -144,6 +144,8 @@ export interface Order {
   shipWeightOz?: number | null;
   /** Packed weight the server worked out (or the typed one). */
   weight?: { oz: number; basis: "typed" | "box" | "parts" | "estimated"; box: string | null } | null;
+  /** While open: what it should earn (sale − tax − estimated Etsy fees − label − production). */
+  saleEstimate?: { total: number; tax: number; fees: number; label: number | null; labelFrom: string; production: number | null; net: number | null; gaps: string[] } | null;
   /** Pirate Ship Simple Export Rate for orders going abroad. */
   exportQuote?: { price: number; zone: "canada" | "world"; tierOz: number } | null;
   productionCost?: number | null;

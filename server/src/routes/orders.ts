@@ -8,6 +8,7 @@ import { moveStock } from "../lib/stock.js";
 import { profit, refreshLabelEstimates } from "../lib/financials.js";
 import { quoteContext } from "../lib/exportRate.js";
 import { relinkOpenOrders } from "../lib/orderLines.js";
+import { estimateSale, saleEstimateContext } from "../lib/saleEstimate.js";
 
 const partSchema = z.object({ partId: z.string(), quantity: z.number().int().positive() });
 const create = z.object({
@@ -48,8 +49,11 @@ type Quoter = Awaited<ReturnType<typeof quoteContext>>;
 /** Adds the order's box, packed weight and (going abroad) its Simple Export Rate quote. */
 const ORDER_INCLUDE = { parts: { include: { part: true } }, replacement: { select: { id: true, code: true, buyerName: true, shipped: true } } } as const;
 
-function withBox<T extends Parameters<Quoter["quote"]>[0]>(order: T, ctx: Quoter) {
-  return { ...order, boxName: boxForOrder(order), ...ctx.quote(order) };
+type EstCtx = Awaited<ReturnType<typeof saleEstimateContext>>;
+/** Adds the order's box, packed weight, Simple Export quote (abroad) and, while open, its estimated net. */
+function withBox<T extends Parameters<Quoter["quote"]>[0] & Parameters<typeof estimateSale>[0]>(order: T, ctx: Quoter, est?: EstCtx) {
+  const q = ctx.quote(order);
+  return { ...order, boxName: boxForOrder(order), ...q, saleEstimate: est ? estimateSale(order, est, q.exportQuote) : null };
 }
 
 export default async function orderRoutes(app: FastifyInstance) {
@@ -60,8 +64,8 @@ export default async function orderRoutes(app: FastifyInstance) {
       include: ORDER_INCLUDE,
       orderBy: { orderedAt: "desc" },
     });
-    const ctx = await quoteContext();
-    return rows.map((o) => withBox(o, ctx));
+    const [ctx, est] = await Promise.all([quoteContext(), saleEstimateContext()]);
+    return rows.map((o) => withBox(o, ctx, est));
   });
 
   app.get("/orders/:id", async (req) => {
