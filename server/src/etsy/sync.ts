@@ -1,6 +1,6 @@
 import cron from "node-cron";
 import { db } from "../lib/db.js";
-import { etsyGet, isEtsyConnected } from "./client.js";
+import { etsyBudgetOk, etsyGet, etsyUsage, isEtsyConnected } from "./client.js";
 import { loadMappings, parseLines, relinkOpenOrders, resolveLines, type OrderLine } from "../lib/orderLines.js";
 import { applyFinancials, markDigitalOrders, refreshLabelEstimates, refsFromStoredLines, type SaleRefs } from "../lib/financials.js";
 import { rebuildQueue } from "../scheduler/queue.js";
@@ -220,19 +220,61 @@ const isCanceled = (r: EtsyReceipt) => /cancel|fully refunded/i.test(r.status ??
  * - canceled / fully refunded on Etsy → removed (stock returned if packed);
  * - backfills Etsy line items for orders that predate storing them.
  */
+/** When each open order was last read from Etsy (in memory: after a restart every open order is read once). */
+const lastRead = new Map<string, number>();
+let lastChangedListAt: number | null = null;
+/** Re-read an order no matter what after this long, in case a change was missed. */
+const FULL_CHECK_MS = 6 * 3_600_000;
+
+/**
+ * Receipts Etsy says changed since the last sync, in one or two list calls
+ * instead of one call per open order. null = couldn't ask (falls back to
+ * reading each order).
+ */
+async function changedReceipts(shopId: string): Promise<Map<string, EtsyReceipt> | null> {
+  const since = lastChangedListAt;
+  const startedAt = Date.now();
+  if (since == null) return null;
+  try {
+    const out = new Map<string, EtsyReceipt>();
+    for (let offset = 0; offset < 500; offset += 100) {
+      const { results } = await etsyGet<{ results: EtsyReceipt[] }>(`/shops/${shopId}/receipts`, {
+        min_last_modified: Math.floor(since / 1000) - 600, // 10 min overlap
+        limit: 100,
+        offset,
+      });
+      for (const r of results) out.set(String(r.receipt_id), r);
+      if (results.length < 100) break;
+    }
+    lastChangedListAt = startedAt;
+    return out;
+  } catch (err) {
+    console.error("[etsy-sync] couldn't list changed receipts, checking each open order instead:", err);
+    return null;
+  }
+}
+
 export async function syncOpenOrders() {
   const shopId = process.env.ETSY_SHOP_ID;
   if (!shopId) throw new Error("ETSY_SHOP_ID is not set");
   const open = await db.order.findMany({ where: { status: { not: ORDER_STATUS.SHIPPED } } });
-  const result = { checked: 0, labelsFound: 0, linesBackfilled: 0, autoCompleted: 0, canceled: 0, relinked: 0 };
+  const result = { checked: 0, fromChangeList: 0, labelsFound: 0, linesBackfilled: 0, autoCompleted: 0, canceled: 0, relinked: 0 };
+  const startedAt = Date.now();
+  const changed = await changedReceipts(shopId);
 
   for (const o of open) {
     if (!/^\d+$/.test(o.etsyOrderId)) continue; // manual / replacement orders aren't on Etsy
     // Already packed + labelled with lines stored: only the drop-off is left, nothing to ask Etsy.
     if (o.packed && o.labelBought && o.etsyLines) continue;
+    const fromList = changed?.get(o.etsyOrderId);
+    const stale = Date.now() - (lastRead.get(o.id) ?? 0) > FULL_CHECK_MS;
+    // Unchanged on Etsy and read recently: nothing to do.
+    if (changed && !fromList && !stale) continue;
     result.checked++;
     try {
-      const receipt = await etsyGet<EtsyReceipt>(`/shops/${shopId}/receipts/${o.etsyOrderId}`);
+      const receipt = fromList ?? (await etsyGet<EtsyReceipt>(`/shops/${shopId}/receipts/${o.etsyOrderId}`));
+      if (fromList) result.fromChangeList++;
+      lastRead.set(o.id, Date.now());
 
       if (isCanceled(receipt)) {
         await db.$transaction(async (tx) => {
@@ -271,6 +313,7 @@ export async function syncOpenOrders() {
       console.error(`[etsy-sync] couldn't check order ${o.etsyOrderId}:`, err);
     }
   }
+  if (lastChangedListAt == null) lastChangedListAt = startedAt; // from the next sync on, ask only for changes
   if (result.linesBackfilled) result.relinked = await relinkOpenOrders();
   if (result.labelsFound || result.relinked || result.autoCompleted || result.canceled) await rebuildQueue();
   return result;
@@ -351,10 +394,28 @@ export async function syncFinancials() {
     },
   });
   let filled = 0;
+  let fetched = 0;
   for (const o of orders) {
     if (!/^\d+$/.test(o.etsyOrderId)) continue;
-    let refs: SaleRefs = refsFromStoredLines(o);
+    const stored = parseRefs(o.etsyRefs);
+    // Re-reading only helps while a label's shipment id may still appear: shipped, no shipment
+    // id stored yet, at most once a day and for 45 days. Everything else is matched from the
+    // ledger already synced, with no Etsy calls.
+    const waitingOnShipment =
+      stored && !o.digital && o.status === ORDER_STATUS.SHIPPED && stored.shipmentIds.length === 0 &&
+      o.orderedAt.getTime() > Date.now() - 45 * 86_400_000 &&
+      (!o.etsyRefsAt || Date.now() - o.etsyRefsAt.getTime() > 86_400_000);
+    if (stored && !waitingOnShipment) {
+      if ((await applyFinancials(o.id, stored)) && o.etsyEarnings == null) filled++;
+      continue;
+    }
+    if (stored && !etsyBudgetOk()) {
+      if ((await applyFinancials(o.id, stored)) && o.etsyEarnings == null) filled++;
+      continue;
+    }
+    let refs: SaleRefs = stored ?? refsFromStoredLines(o);
     try {
+      fetched++;
       const r = await etsyGet<EtsyReceipt & { shipments?: (EtsyShipment & { receipt_shipping_id?: number })[] }>(`/shops/${shopId}/receipts/${o.etsyOrderId}`);
       const refresh: Record<string, unknown> = o.shipCountry == null ? shipInfo(r) : {};
       if (linesNeedRefresh(o.etsyLines) && r.transactions?.some((t) => typeof t.is_digital === "boolean")) {
@@ -369,18 +430,31 @@ export async function syncFinancials() {
         paymentIds: [],
         grandTotal: r.grandtotal ? money(r.grandtotal) : (o.orderTotal ?? undefined),
       };
-      try {
-        const p = await etsyGet<{ results: EtsyPayment[] }>(`/shops/${shopId}/receipts/${o.etsyOrderId}/payments`);
-        refs.paymentIds = p.results.map((x) => String(x.payment_id));
-      } catch {
-        // Not available on every app/scope — applyFinancials falls back to matching the ledger by time and amount.
-      }
+      if (stored?.paymentIds.length) refs.paymentIds = stored.paymentIds; // payments don't change: read once
+      else if (!stored)
+        try {
+          const p = await etsyGet<{ results: EtsyPayment[] }>(`/shops/${shopId}/receipts/${o.etsyOrderId}/payments`);
+          refs.paymentIds = p.results.map((x) => String(x.payment_id));
+        } catch {
+          // Not available on every app/scope — applyFinancials falls back to matching the ledger by time and amount.
+        }
+      await db.order.update({ where: { id: o.id }, data: { etsyRefs: JSON.stringify(refs), etsyRefsAt: new Date() } });
     } catch (err) {
       console.error(`[etsy-sync] couldn't read receipt ${o.etsyOrderId} for financials, using stored lines:`, err);
     }
     if ((await applyFinancials(o.id, refs)) && o.etsyEarnings == null) filled++;
   }
-  return { checked: orders.length, filled };
+  return { checked: orders.length, filled, fetched };
+}
+
+function parseRefs(json: string | null): SaleRefs | null {
+  if (!json) return null;
+  try {
+    const r = JSON.parse(json) as SaleRefs;
+    return Array.isArray(r.transactionIds) && Array.isArray(r.shipmentIds) ? r : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -388,9 +462,10 @@ export async function syncFinancials() {
  * destination and buyer-paid shipping. Fill those in a batch per sync, known
  * label costs first since every estimate is worked out from them.
  */
-export async function backfillShipInfo(limit = 60) {
+export async function backfillShipInfo(limit = 25) {
   const shopId = process.env.ETSY_SHOP_ID;
   if (!shopId) throw new Error("ETSY_SHOP_ID is not set");
+  if (!etsyBudgetOk(3000)) return 0; // optional catch-up work: skip while today's allowance is low
   const todo = await db.order.findMany({
     where: { shipCountry: null, digital: false },
     orderBy: [{ labelCost: { sort: "desc", nulls: "last" } }, { orderedAt: "desc" }],
@@ -426,7 +501,7 @@ export interface SyncRun {
 let lastSync: SyncRun | null = null;
 let lastOk: string | null = null;
 /** The most recent sync (manual or every-15-minutes) and when one last succeeded. */
-export const getLastSync = () => (lastSync ? { ...lastSync, lastOkAt: lastOk } : null);
+export const getLastSync = () => (lastSync ? { ...lastSync, lastOkAt: lastOk, usage: etsyUsage() } : null);
 
 /** One full sync, recording how it went so the app can show background failures too. */
 export async function syncNow(trigger: SyncRun["trigger"] = "manual") {

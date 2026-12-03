@@ -202,6 +202,10 @@ model Order {
   netProfit       Float?
   margin          Float?
 
+  /// Etsy ids for matching this sale in the ledger (transactions, listings, shipments, payments), saved
+  /// once read so later financial checks don't call Etsy again. JSON.
+  etsyRefs        String?
+  etsyRefsAt      DateTime?
   /// Parts were picked by hand on the order: Listing Map changes leave them alone.
   partsManual     Boolean     @default(false)
   /// This Etsy order ships a replacement (e.g. a private listing made for it).

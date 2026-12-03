@@ -1,0 +1,2 @@
+ALTER TABLE "Order" ADD COLUMN "etsyRefs" TEXT;
+ALTER TABLE "Order" ADD COLUMN "etsyRefsAt" DATETIME;

@@ -125,7 +125,15 @@ export function useEtsyStatus() {
 export interface EtsyStatus {
   connected: boolean;
   /** Most recent sync (the every-15-minutes one or "Sync now") and when one last worked. */
-  lastSync: { at: string; trigger: "manual" | "scheduled"; ok: boolean; error?: string; lastOkAt: string | null } | null;
+  lastSync: {
+    at: string;
+    trigger: "manual" | "scheduled";
+    ok: boolean;
+    error?: string;
+    lastOkAt: string | null;
+    /** What Etsy last reported about this app's daily request allowance. */
+    usage?: { remainingToday: number | null; limitPerDay: number | null; at: string | null; rateLimitedAt: string | null };
+  } | null;
 }
 
 export interface SyncResult {

@@ -46,15 +46,48 @@ export function explainNetworkError(err: unknown, host: string): string {
   return `Couldn't reach Etsy (${host}): ${why}.`;
 }
 
+// ---- rate limits ----
+// Etsy allows ~10 requests/second and ~10,000/day per app (sliding 24 h window), and reports
+// what's left in x-remaining-today / x-limit-per-day. Calls are spaced out to stay well under
+// the per-second limit, and the daily numbers are kept so optional work can back off.
+const MIN_GAP_MS = 200; // at most ~5 requests/second
+let nextSlot = 0;
+async function takeSlot() {
+  const now = Date.now();
+  const at = Math.max(now, nextSlot);
+  nextSlot = at + MIN_GAP_MS;
+  if (at > now) await sleep(at - now);
+}
+
+const usage = { remainingToday: null as number | null, limitPerDay: null as number | null, at: null as string | null, rateLimitedAt: null as string | null };
+/** Latest daily numbers Etsy reported, and when the last 429 happened. */
+export const etsyUsage = () => ({ ...usage });
+/** True while plenty of today's allowance is left (or Etsy hasn't said yet). Optional work checks this. */
+export const etsyBudgetOk = (reserve = 2000) => usage.remainingToday == null || usage.remainingToday > reserve;
+
+function noteHeaders(res: Response) {
+  const remaining = Number(res.headers.get("x-remaining-today"));
+  const limit = Number(res.headers.get("x-limit-per-day"));
+  if (res.headers.has("x-remaining-today") && Number.isFinite(remaining)) {
+    usage.remainingToday = remaining;
+    usage.at = new Date().toISOString();
+  }
+  if (res.headers.has("x-limit-per-day") && Number.isFinite(limit)) usage.limitPerDay = limit;
+}
+
 /**
- * fetch for Etsy: times out after 30 s, and retries network blips, rate
- * limits (429) and Etsy server errors (5xx) up to 3 tries with backoff.
+ * fetch for Etsy: paced to stay under the per-second limit, times out after
+ * 30 s, and retries network blips, rate limits (429) and Etsy server errors
+ * (5xx) up to 3 tries with backoff (honouring Retry-After).
  */
 export async function etsyFetch(url: string | URL, init: RequestInit = {}): Promise<Response> {
   const host = new URL(url).host;
   for (let attempt = 1; ; attempt++) {
     try {
+      await takeSlot();
       const res = await fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+      noteHeaders(res);
+      if (res.status === 429) usage.rateLimitedAt = new Date().toISOString();
       if ((res.status === 429 || res.status >= 500) && attempt < ATTEMPTS) {
         const retryAfter = Number(res.headers.get("retry-after"));
         await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter, 30) * 1000 : 1000 * 2 ** attempt);
@@ -118,6 +151,14 @@ export async function etsyGet<T>(path: string, params: Record<string, string | n
   const res = await etsyFetch(url, {
     headers: { "x-api-key": apiKeyHeader(), Authorization: `Bearer ${token}` },
   });
+  if (res.status === 429) {
+    const daily = usage.remainingToday === 0;
+    throw new EtsyError(
+      daily
+        ? "Etsy's daily request limit for this app is used up. Syncing resumes on its own as the limit frees up over the next hours."
+        : "Etsy is rate limiting requests right now (too many in a short time). The next sync will try again.",
+    );
+  }
   if (!res.ok) throw new EtsyError(`Etsy API ${path} failed: ${res.status} ${await res.text()}`);
   return res.json() as Promise<T>;
 }

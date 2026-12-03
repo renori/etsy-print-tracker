@@ -34,6 +34,13 @@ export function EtsyConnection() {
               </div>
               {!data.lastSync.ok && <div className="mt-0.5">{data.lastSync.error}</div>}
               {!data.lastSync.ok && data.lastSync.lastOkAt && <div className="mt-0.5 text-xs">Last successful sync: {fmtDateTime(data.lastSync.lastOkAt)}</div>}
+              {data.lastSync.usage?.remainingToday != null && (
+                <div className="mt-1 text-xs text-neutral-500">
+                  Etsy API allowance: {data.lastSync.usage.remainingToday.toLocaleString()}
+                  {data.lastSync.usage.limitPerDay ? ` of ${data.lastSync.usage.limitPerDay.toLocaleString()}` : ""} requests left in the last 24 h
+                  {data.lastSync.usage.rateLimitedAt && ` · last rate-limited ${fmtDateTime(data.lastSync.usage.rateLimitedAt)}`}
+                </div>
+              )}
             </div>
           )}
         </div>
