@@ -351,3 +351,10 @@ model ElectricityMatch {
   /// Part to use; null = not a printed item (no electricity).
   partId  String?
 }
+
+/// Stock-level forecasting settings (singleton).
+model ForecastSettings {
+  id        Int @id @default(1)
+  /// How many days of normal sales the recommended stock level should cover.
+  coverDays Int @default(7)
+}

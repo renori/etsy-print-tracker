@@ -86,6 +86,7 @@ const PATHS = {
   upload: "M12 16V4M7 9l5-5 5 5M4 20h16",
   download: "M12 4v12M7 11l5 5 5-5M4 20h16",
   bolt: "M13 2 4 14h7l-1 8 9-12h-7z",
+  chart: "M4 20V4M4 20h16M8 16l4-5 3 3 5-7",
 } as const;
 
 export type IconName = keyof typeof PATHS;

@@ -1,0 +1,4 @@
+CREATE TABLE "ForecastSettings" (
+    "id" INTEGER NOT NULL PRIMARY KEY DEFAULT 1,
+    "coverDays" INTEGER NOT NULL DEFAULT 7
+);
