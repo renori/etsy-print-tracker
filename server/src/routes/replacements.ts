@@ -42,8 +42,51 @@ export async function nextReplacementCode(date: Date) {
   return `${prefix}${n}`;
 }
 
+type Tx = Parameters<Parameters<typeof db.$transaction>[0]>[0];
+/** An order on Active Orders that ships this replacement: named after its code, with its parts. */
+async function createReplacementOrder(
+  tx: Tx,
+  r: { id: string; code: string; buyerName: string; requestedAt: Date; shipByTarget: Date | null; originalOrderId: string | null; parts: { partId: string; quantity: number; part: { name: string } }[] },
+  original: { shipCountry: string | null; packageType: string | null } | null,
+) {
+  await tx.order.create({
+    data: {
+      etsyOrderId: r.code, // not an Etsy number, so Etsy sync leaves it alone
+      buyerName: r.buyerName,
+      orderedAt: r.requestedAt,
+      etsyShipBy: r.shipByTarget ?? null,
+      itemsRaw: `Replacement ${r.code}${r.originalOrderId ? ` for order #${r.originalOrderId}` : ""}\n${r.parts.map((p) => `${p.quantity}× ${p.part.name}`).join("\n")}`,
+      shipCountry: original?.shipCountry ?? null,
+      packageType: original?.packageType ?? null,
+      partsManual: true,
+      replacementId: r.id,
+      parts: { create: r.parts.map((p) => ({ partId: p.partId, quantity: p.quantity })) },
+    },
+  });
+}
+
 export default async function replacementRoutes(app: FastifyInstance) {
   app.get("/replacements", async () => db.replacement.findMany({ include: { parts: { include: { part: true } }, order: { select: { id: true, etsyOrderId: true, status: true } } } }));
+
+  /** Put an existing, unshipped replacement on Active Orders (e.g. one made before this option existed). */
+  app.post("/replacements/:id/order", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = z.object({ shipByTarget: z.coerce.date().nullable().optional() }).parse(req.body ?? {});
+    const r = await db.replacement.findUnique({ where: { id }, include: { parts: { include: { part: true } }, order: true } });
+    if (!r) return reply.code(404).send({ error: "That replacement no longer exists." });
+    if (r.shipped) return reply.code(409).send({ error: `${r.code} is already shipped.` });
+    if (r.order) return reply.code(409).send({ error: `${r.code} is already on Active Orders (order ${r.order.etsyOrderId}).` });
+    if (await db.order.findUnique({ where: { etsyOrderId: r.code } }))
+      return reply.code(409).send({ error: `An order named ${r.code} already exists: link it from its card on Active Orders instead.` });
+    const original = r.originalOrderId ? await db.order.findUnique({ where: { etsyOrderId: r.originalOrderId.trim() } }) : null;
+    await db.$transaction(async (tx) => {
+      if (body.shipByTarget !== undefined) await tx.replacement.update({ where: { id }, data: { shipByTarget: body.shipByTarget } });
+      await createReplacementOrder(tx, { ...r, shipByTarget: body.shipByTarget ?? r.shipByTarget }, original);
+    });
+    await rebuildQueue();
+    reply.code(201);
+    return db.replacement.findUniqueOrThrow({ where: { id }, include: { parts: { include: { part: true } }, order: { select: { id: true, etsyOrderId: true, status: true } } } });
+  });
 
   app.get("/replacements/next-code", async (req) => {
     const { date } = z.object({ date: z.coerce.date().optional() }).parse(req.query);
@@ -61,22 +104,7 @@ export default async function replacementRoutes(app: FastifyInstance) {
 
     const row = await db.$transaction(async (tx) => {
       const r = await tx.replacement.create({ data: { ...rest, code, buyerName, parts: { create: parts } }, include: { parts: { include: { part: true } } } });
-      if (createOrder) {
-        await tx.order.create({
-          data: {
-            etsyOrderId: code, // not an Etsy number, so Etsy sync leaves it alone
-            buyerName,
-            orderedAt: rest.requestedAt,
-            etsyShipBy: rest.shipByTarget ?? null,
-            itemsRaw: `Replacement ${code}${rest.originalOrderId ? ` for order #${rest.originalOrderId}` : ""}\n${r.parts.map((p) => `${p.quantity}× ${p.part.name}`).join("\n")}`,
-            shipCountry: original?.shipCountry ?? null,
-            packageType: original?.packageType ?? null,
-            partsManual: true,
-            replacementId: r.id,
-            parts: { create: parts },
-          },
-        });
-      }
+      if (createOrder) await createReplacementOrder(tx, r, original);
       return r;
     });
     await rebuildQueue();
