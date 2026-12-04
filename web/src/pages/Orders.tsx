@@ -6,6 +6,7 @@ import { Button, EtsyOrderLink, Icon, PageHeader, inputClass } from "../componen
 import { ExportQuote } from "../components/ExportQuote";
 import { OrderPartsEditor } from "../components/OrderPartsEditor";
 import { SaleEstimate } from "../components/SaleEstimate";
+import { useConfirm } from "../components/ConfirmDialog";
 
 const STATUS_LABEL: Record<OrderStatus, string> = {
   NEEDS_PRINTING: "Needs printing",
@@ -50,6 +51,7 @@ function summarize(selected: Order[], boxes: Box[]): { lines: BoxLine[]; noBox: 
 }
 
 export function Orders() {
+  const confirm = useConfirm();
   // New Etsy orders arrive via the server's 15-minute sync; re-check every minute so they show up without a reload.
   const { data, isLoading } = ordersApi.useList({ refetchInterval: 60_000 });
   const { mutate: pack, isPending: packing } = usePackOrders();
@@ -111,13 +113,13 @@ export function Orders() {
           toUnpack={selectedOrders.filter((o) => o.packed).length}
           toShip={selectedOrders.filter((o) => o.packed).length}
           busy={packing || shipping}
-          onShip={() => {
+          onShip={async () => {
             const ids = selectedOrders.filter((o) => o.packed).map((o) => o.id);
             const notPacked = selectedOrders.length - ids.length;
             const msg = `Mark ${ids.length} packed order${ids.length === 1 ? "" : "s"} as shipped? They'll move to Completed Orders.${
               notPacked ? `\n\n${notPacked} selected order${notPacked === 1 ? " isn't" : "s aren't"} packed yet and will stay here.` : ""
             }`;
-            if (confirm(msg)) ship(ids, { onSuccess: () => setSelected((prev) => new Set([...prev].filter((id) => !ids.includes(id)))) });
+            if (await confirm({ message: msg, confirmLabel: `Mark ${ids.length} shipped` })) ship(ids, { onSuccess: () => setSelected((prev) => new Set([...prev].filter((id) => !ids.includes(id)))) });
           }}
           onPack={(packed) =>
             pack(
@@ -162,7 +164,12 @@ export function Orders() {
                   variant="success"
                   icon="check"
                   disabled={shipping}
-                  onClick={() => confirm(`Mark ${handled.length} handled order${handled.length === 1 ? "" : "s"} as shipped? They'll move to Completed Orders.`) && ship(handled.map((o) => o.id))}
+                  onClick={async () =>
+                    (await confirm({
+                      message: `Mark ${handled.length} handled order${handled.length === 1 ? "" : "s"} as shipped? They'll move to Completed Orders.`,
+                      confirmLabel: `Mark ${handled.length} shipped`,
+                    })) && ship(handled.map((o) => o.id))
+                  }
                 >
                   {shipping ? "Saving…" : `Dropped off · mark ${handled.length} shipped`}
                 </Button>

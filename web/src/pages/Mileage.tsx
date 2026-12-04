@@ -10,6 +10,7 @@ import { localDateInput, type FieldConfig, type Suggestion } from "../components
 import { fmtDate, fmtMoney } from "../lib/format";
 
 import { Icon, btn } from "../components/ui";
+import { useConfirm } from "../components/ConfirmDialog";
 interface Summary {
   totalMiles: number;
   totalDeduction: number;
@@ -68,6 +69,7 @@ function buildFields(trips: MileageEntry[]): FieldConfig[] {
 }
 
 export function Mileage() {
+  const confirm = useConfirm();
   const qc = useQueryClient();
   const { data: summary } = useQuery({ queryKey: ["mileage", "summary"], queryFn: () => api.get<Summary>("/mileage/summary") });
   const { data: rates } = useQuery({ queryKey: ["mileage", "irs-rates"], queryFn: () => api.get<IrsRate[]>("/mileage/irs-rates") });
@@ -123,7 +125,10 @@ export function Mileage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-medium">IRS business mileage rates</h2>
           <button
-            onClick={() => confirm("Set every trip's rate to the IRS rate for its date? Any rates you typed by hand will be overwritten.") && applyIrs.mutate()}
+            onClick={async () =>
+              (await confirm({ message: "Set every trip's rate to the IRS rate for its date? Any rates you typed by hand will be overwritten.", confirmLabel: "Use IRS rates" })) &&
+              applyIrs.mutate()
+            }
             disabled={applyIrs.isPending}
             className={btn("secondary")}
           >

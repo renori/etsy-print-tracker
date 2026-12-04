@@ -3,8 +3,10 @@ import { plateRecipesApi, printersApi } from "../api/resources";
 import { Modal } from "../components/Modal";
 import { PartsPicker, type PartQtyRow } from "../components/PartsPicker";
 import { Button, IconButton, inputClass } from "../components/ui";
+import { useConfirm } from "../components/ConfirmDialog";
 
 export function PlateRecipes() {
+  const confirm = useConfirm();
   const { data, isLoading } = plateRecipesApi.useList();
   const { data: printers } = printersApi.useList();
   const { mutate: create } = plateRecipesApi.useCreate();
@@ -36,7 +38,7 @@ export function PlateRecipes() {
                   {r.plateMinutes ?? "sum of parts"}
                 </div>
               </div>
-              <IconButton icon="trash" label="Delete" variant="danger" onClick={() => confirm("Delete this recipe?") && remove(r.id)} />
+              <IconButton icon="trash" label="Delete" variant="danger" onClick={async () => (await confirm({ message: "Delete this recipe?", confirmLabel: "Delete", danger: true })) && remove(r.id)} />
             </div>
           ))}
           {(data ?? []).length === 0 && <p className="text-neutral-400">No recipes yet — parts without one print one-per-plate.</p>}

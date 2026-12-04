@@ -5,6 +5,7 @@ import type { ListingMapping } from "../api/types";
 import { Modal } from "../components/Modal";
 import { PartsPicker, type PartQtyRow } from "../components/PartsPicker";
 import { Button, Card, Field, Icon, IconButton, PageHeader, inputClass } from "../components/ui";
+import { useConfirm } from "../components/ConfirmDialog";
 
 interface UnmappedGroup {
   listingId: string;
@@ -19,6 +20,7 @@ type Draft = Partial<ListingMapping> & { etsyListingId: string; listingTitle: st
 const AFFECTED = ["listing-mappings", "orders", "parts", "queue", "summary"];
 
 export function ListingMap() {
+  const confirm = useConfirm();
   const qc = useQueryClient();
   const { data, isLoading } = useQuery({ queryKey: ["listing-mappings"], queryFn: () => api.get<ListingMapping[]>("/listing-mappings") });
   const { data: unmapped } = useQuery({
@@ -151,7 +153,7 @@ export function ListingMap() {
                 <Button icon="edit" onClick={() => setEditing({ ...m })}>
                   Edit
                 </Button>
-                <IconButton icon="trash" label="Delete mapping" variant="danger" onClick={() => confirm("Delete this mapping?") && remove.mutate(m.id)} />
+                <IconButton icon="trash" label="Delete mapping" variant="danger" onClick={async () => (await confirm({ message: "Delete this mapping?", confirmLabel: "Delete", danger: true })) && remove.mutate(m.id)} />
               </div>
             </Card>
           ))}

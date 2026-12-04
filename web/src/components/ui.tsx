@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode, SVGProps } from "react";
+import type { ButtonHTMLAttributes, ReactNode, Ref, SVGProps } from "react";
 
 type Variant = "primary" | "secondary" | "danger" | "ghost" | "success";
 type Size = "sm" | "md" | "lg";
@@ -31,7 +31,7 @@ export function Button({
   className = "",
   children,
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: Size; icon?: IconName }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: Size; icon?: IconName; ref?: Ref<HTMLButtonElement> }) {
   return (
     <button type="button" className={btn(variant, size, className)} {...rest}>
       {icon && <Icon name={icon} className="h-4.5 w-4.5 shrink-0" />}

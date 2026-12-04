@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { btn, fileInputClass } from "../components/ui";
+import { useConfirm } from "../components/ConfirmDialog";
 interface Summary {
   counts: Record<string, number>;
   warnings: string[];
@@ -24,6 +25,7 @@ const LABELS: Record<string, string> = {
 };
 
 export function ImportSheet() {
+  const confirm = useConfirm();
   const qc = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -32,7 +34,7 @@ export function ImportSheet() {
 
   async function run() {
     if (!file) return;
-    if (!confirm("This replaces everything in the tracker with the spreadsheet's contents (your Etsy connection is kept). Continue?")) return;
+    if (!(await confirm({ message: "This replaces everything in the tracker with the spreadsheet's contents (your Etsy connection is kept). Continue?", confirmLabel: "Replace everything", danger: true }))) return;
     setBusy(true);
     setError(null);
     setResult(null);

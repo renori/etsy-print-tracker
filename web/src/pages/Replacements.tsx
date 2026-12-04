@@ -1,5 +1,9 @@
-import { useState } from "react";
-import { replacementsApi, useShipReplacement } from "../api/resources";
+import { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ordersApi, replacementsApi, useShipReplacement } from "../api/resources";
+import { api } from "../api/client";
+import type { Order, Replacement } from "../api/types";
+import { SuggestInput, type SuggestOption } from "../components/SuggestInput";
 import { fmtDate, fmtMoney } from "../lib/format";
 import { Modal } from "../components/Modal";
 import { PartsPicker, type PartQtyRow } from "../components/PartsPicker";
@@ -7,7 +11,14 @@ import { Button, EtsyOrderLink, btn, inputClass } from "../components/ui";
 
 export function Replacements() {
   const { data, isLoading } = replacementsApi.useList();
-  const { mutate: create } = replacementsApi.useCreate();
+  const qc = useQueryClient();
+  const create = useMutation({
+    mutationFn: (data: Record<string, unknown>) => api.post<Replacement>("/replacements", data),
+    onSuccess: () => {
+      for (const k of ["replacements", "orders", "queue"]) qc.invalidateQueries({ queryKey: [k] });
+      setCreating(false);
+    },
+  });
   const { mutate: ship } = useShipReplacement();
   const [labelCostDraft, setLabelCostDraft] = useState<Record<string, string>>({});
   const [creating, setCreating] = useState(false);
@@ -76,16 +87,52 @@ export function Replacements() {
         </div>
       )}
 
-      {creating && <NewReplacementModal onClose={() => setCreating(false)} onSave={(data) => create(data, { onSuccess: () => setCreating(false) })} />}
+      {creating && (
+        <NewReplacementModal
+          onClose={() => {
+            create.reset();
+            setCreating(false);
+          }}
+          onSave={(data) => create.mutate(data)}
+          saving={create.isPending}
+          error={create.error as Error | null}
+        />
+      )}
     </div>
   );
 }
 
-function NewReplacementModal({ onClose, onSave }: { onClose: () => void; onSave: (data: Record<string, unknown>) => void }) {
-  const [code, setCode] = useState("");
+function NewReplacementModal({ onClose, onSave, saving, error }: { onClose: () => void; onSave: (data: Record<string, unknown>) => void; saving: boolean; error: Error | null }) {
+  const { data: orders } = ordersApi.useList();
+  const { data: next } = useQuery({ queryKey: ["replacements", "next-code"], queryFn: () => api.get<{ code: string }>("/replacements/next-code") });
+  const [code, setCode] = useState<string | null>(null);
   const [buyerName, setBuyerName] = useState("");
   const [originalOrderId, setOriginalOrderId] = useState("");
   const [parts, setParts] = useState<PartQtyRow[]>([{ partId: "", quantity: 1 }]);
+  const [createOrder, setCreateOrder] = useState(true);
+  const [shipBy, setShipBy] = useState("");
+
+  // Real Etsy orders, newest first: suggestions for the buyer and the original order #.
+  const etsyOrders = useMemo(
+    () => (orders ?? []).filter((o) => /^\d+$/.test(o.etsyOrderId)).sort((a, b) => +new Date(b.orderedAt) - +new Date(a.orderedAt)),
+    [orders],
+  );
+  const firstItem = (o: Order) => o.itemsRaw.split("\n")[0].replace(/^\d+\s*[x×]\s*/i, "").slice(0, 60);
+  const orderOptions: SuggestOption[] = useMemo(
+    () => etsyOrders.map((o) => ({ value: o.etsyOrderId, detail: `${o.buyerName} · ${fmtDate(o.orderedAt)} · ${firstItem(o)}`, search: o.buyerName })),
+    [etsyOrders],
+  );
+  const buyerOptions: SuggestOption[] = useMemo(() => {
+    const latest = new Map<string, Order>();
+    for (const o of etsyOrders) if (!latest.has(o.buyerName.toLowerCase())) latest.set(o.buyerName.toLowerCase(), o);
+    return [...latest.values()].map((o) => ({ value: o.buyerName, detail: `Last order #${o.etsyOrderId} · ${fmtDate(o.orderedAt)} · ${firstItem(o)}` }));
+  }, [etsyOrders]);
+  const buyersOrders = buyerName ? etsyOrders.filter((o) => o.buyerName.toLowerCase() === buyerName.trim().toLowerCase()).slice(0, 4) : [];
+  const pickOrder = (id: string) => {
+    const o = etsyOrders.find((x) => x.etsyOrderId === id);
+    setOriginalOrderId(id);
+    if (o) setBuyerName(o.buyerName);
+  };
 
   return (
     <Modal title="New Replacement" onClose={onClose}>
@@ -94,32 +141,83 @@ function NewReplacementModal({ onClose, onSave }: { onClose: () => void; onSave:
         onSubmit={(e) => {
           e.preventDefault();
           onSave({
-            code,
-            buyerName,
-            originalOrderId: originalOrderId || null,
+            code: (code ?? next?.code ?? "").trim() || undefined,
+            buyerName: buyerName.trim() || undefined,
+            originalOrderId: originalOrderId.trim() || null,
             requestedAt: new Date().toISOString(),
+            shipByTarget: shipBy ? new Date(`${shipBy}T12:00:00`).toISOString() : null,
+            createOrder,
             parts: parts.filter((p) => p.partId),
           });
         }}
       >
         <div>
-          <label className="mb-1 block text-sm font-medium">Code (e.g. R-1101-3)</label>
-          <input required className={inputClass} value={code} onChange={(e) => setCode(e.target.value)} />
+          <label htmlFor="repl-order" className="mb-1 block text-sm font-medium">
+            Original order # <span className="font-normal text-neutral-500">(start typing the number or the buyer)</span>
+          </label>
+          <SuggestInput id="repl-order" inputMode="numeric" value={originalOrderId} onChange={setOriginalOrderId} onPick={(o) => pickOrder(o.value)} options={orderOptions} placeholder="e.g. 4214178069" />
         </div>
         <div>
-          <label className="mb-1 block text-sm font-medium">Buyer</label>
-          <input required className={inputClass} value={buyerName} onChange={(e) => setBuyerName(e.target.value)} />
+          <label htmlFor="repl-buyer" className="mb-1 block text-sm font-medium">
+            Buyer
+          </label>
+          <SuggestInput
+            id="repl-buyer"
+            required
+            value={buyerName}
+            onChange={setBuyerName}
+            onPick={(o) => {
+              setBuyerName(o.value);
+              if (!originalOrderId) {
+                const latest = etsyOrders.find((x) => x.buyerName === o.value);
+                if (latest) setOriginalOrderId(latest.etsyOrderId);
+              }
+            }}
+            options={buyerOptions}
+          />
+          {buyersOrders.length > 1 && (
+            <div className="mt-1.5 flex flex-wrap gap-1.5" aria-label="This buyer's orders">
+              {buyersOrders.map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  onClick={() => setOriginalOrderId(o.etsyOrderId)}
+                  className={`min-h-9 rounded-full border px-3 text-xs ${o.etsyOrderId === originalOrderId ? "border-indigo-400 bg-indigo-50 dark:bg-indigo-950/50" : "border-neutral-300 dark:border-neutral-700"}`}
+                >
+                  #{o.etsyOrderId} · {fmtDate(o.orderedAt)}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <div>
-          <label className="mb-1 block text-sm font-medium">Original order # (optional)</label>
-          <input className={inputClass} value={originalOrderId} onChange={(e) => setOriginalOrderId(e.target.value)} />
+          <label htmlFor="repl-code" className="mb-1 block text-sm font-medium">
+            Code <span className="font-normal text-neutral-500">(next in your R-MMDD-N pattern; change it if you like)</span>
+          </label>
+          <input id="repl-code" className={inputClass} value={code ?? next?.code ?? ""} onChange={(e) => setCode(e.target.value)} placeholder="R-1204-1" />
         </div>
         <div>
           <label className="mb-1 block text-sm font-medium">Parts</label>
           <PartsPicker rows={parts} onChange={setParts} />
         </div>
-        <Button type="submit" variant="primary" size="lg" className="w-full">
-          Save
+        <label className="flex items-start gap-3 rounded-lg border border-neutral-200 p-3 text-sm dark:border-neutral-700">
+          <input type="checkbox" checked={createOrder} onChange={(e) => setCreateOrder(e.target.checked)} className="mt-0.5" />
+          <span>
+            <span className="font-medium">Also add it to Active Orders</span>
+            <span className="block text-neutral-500">Print, pack and ship it like any other order; shipping it there marks this replacement shipped.</span>
+          </span>
+        </label>
+        {createOrder && (
+          <div>
+            <label htmlFor="repl-shipby" className="mb-1 block text-sm font-medium">
+              Ship by <span className="font-normal text-neutral-500">(optional)</span>
+            </label>
+            <input id="repl-shipby" type="date" className={inputClass} value={shipBy} onChange={(e) => setShipBy(e.target.value)} />
+          </div>
+        )}
+        {error && <p className="text-sm text-red-700">{error.message}</p>}
+        <Button type="submit" variant="primary" size="lg" className="w-full" disabled={saving}>
+          {saving ? "Saving…" : "Save"}
         </Button>
       </form>
     </Modal>

@@ -74,9 +74,41 @@ export function shipLinkedReplacementsSoon() {
 export async function shipLinkedReplacements(): Promise<number> {
   const orders = await db.order.findMany({
     where: { status: "SHIPPED", replacementId: { not: null }, replacement: { shipped: false } },
-    select: { replacementId: true, shippedAt: true, labelCost: true, etsyOrderId: true },
+    select: { replacementId: true, shippedAt: true, labelCost: true, labelCostSource: true, etsyOrderId: true },
   });
-  for (const o of orders) await shipReplacement(o.replacementId!, { shippedAt: o.shippedAt ?? new Date(), labelCost: o.labelCost ?? undefined, viaOrder: o.etsyOrderId });
+  const isEtsy = (id: string) => /^\d+$/.test(id);
+  for (const o of orders)
+    await shipReplacement(o.replacementId!, {
+      shippedAt: o.shippedAt ?? new Date(),
+      // An Etsy order's label counts with that sale; a hand-made order has no sale, so a typed label is the replacement's expense.
+      labelCost: isEtsy(o.etsyOrderId) || o.labelCostSource !== "manual" ? undefined : (o.labelCost ?? undefined),
+      viaOrder: isEtsy(o.etsyOrderId) ? o.etsyOrderId : undefined,
+    });
+
+  // A label cost typed on a hand-made replacement order after it shipped: log it once.
+  const late = await db.order.findMany({
+    where: { status: "SHIPPED", labelCostSource: "manual", labelCost: { gt: 0 }, replacement: { shipped: true, labelLoggedAt: null } },
+    select: { etsyOrderId: true, labelCost: true, shippedAt: true, replacement: { select: { id: true, code: true } } },
+  });
+  for (const o of late) {
+    if (isEtsy(o.etsyOrderId) || !o.replacement) continue;
+    const at = o.shippedAt ?? new Date();
+    await db.$transaction([
+      db.expense.create({
+        data: {
+          date: at,
+          item: `Replacement ${o.replacement.code} — label`,
+          category: "Shipping",
+          cost: o.labelCost!,
+          taxYear: at.getFullYear(),
+          scheduleCLine: "Line 27a Other – shipping supplies & postage",
+          deductible: true,
+          notes: `Auto-logged label cost for replacement ${o.replacement.code}`,
+        },
+      }),
+      db.replacement.update({ where: { id: o.replacement.id }, data: { labelCost: o.labelCost, labelLoggedAt: at } }),
+    ]);
+  }
   if (orders.length) await rebuildQueue();
-  return orders.length;
+  return orders.length + late.length;
 }

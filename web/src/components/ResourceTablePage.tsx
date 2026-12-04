@@ -3,6 +3,7 @@ import { DataTable, type Column } from "./DataTable";
 import { Modal } from "./Modal";
 import { FieldForm, type FieldConfig } from "./FieldForm";
 import { Button, PageHeader } from "./ui";
+import { useConfirm } from "./ConfirmDialog";
 
 interface ResourceHooks<T extends { id: string }> {
   useList: () => { data?: T[]; isLoading: boolean };
@@ -35,6 +36,7 @@ export function ResourceTablePage<T extends { id: string }>({
   /** Open the Add form right away (e.g. from a dashboard shortcut). */
   startAdding?: boolean;
 }) {
+  const confirm = useConfirm();
   const { data, isLoading } = hooks.useList();
   const { mutate: create } = hooks.useCreate();
   const { mutate: update } = hooks.useUpdate();
@@ -67,7 +69,7 @@ export function ResourceTablePage<T extends { id: string }>({
           columns={columns}
           rows={data ?? []}
           onEdit={readOnly ? undefined : (row) => setEditing(row)}
-          onDelete={readOnly ? undefined : (row) => confirm(`Delete this row?`) && remove(row.id)}
+          onDelete={readOnly ? undefined : async (row) => (await confirm({ message: "Delete this row?", confirmLabel: "Delete", danger: true })) && remove(row.id)}
         />
       )}
 
