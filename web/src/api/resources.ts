@@ -57,7 +57,8 @@ export function useRebuildQueue() {
 export function useStartPlate() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => api.post<QueueEntry[]>(`/queue/${id}/start`),
+    mutationFn: (arg: string | { id: string; parts?: { partId: string; quantity: number }[]; printMinutes?: number }) =>
+      typeof arg === "string" ? api.post<QueueEntry[]>(`/queue/${arg}/start`) : api.post<QueueEntry[]>(`/queue/${arg.id}/start`, { parts: arg.parts, printMinutes: arg.printMinutes }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["queue"] });
       qc.invalidateQueries({ queryKey: ["parts", "stock"] });

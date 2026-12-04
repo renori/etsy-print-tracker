@@ -17,8 +17,14 @@ export default async function queueRoutes(app: FastifyInstance) {
 
   app.post("/queue/:id/start", async (req) => {
     const { id } = req.params as { id: string };
-    const body = z.object({ startedAt: z.coerce.date().optional() }).parse(req.body ?? {});
-    return markStarted(id, body.startedAt);
+    const body = z
+      .object({
+        startedAt: z.coerce.date().optional(),
+        parts: z.array(z.object({ partId: z.string(), quantity: z.number().int().min(0).max(500) })).optional(),
+        printMinutes: z.number().positive().max(10_000).optional(),
+      })
+      .parse(req.body ?? {});
+    return markStarted(id, body.startedAt, { parts: body.parts, printMinutes: body.printMinutes });
   });
 
   app.post("/queue/:id/done", async (req) => {

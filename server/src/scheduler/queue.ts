@@ -126,16 +126,38 @@ export async function getQueue() {
   });
 }
 
-export async function markStarted(entryId: string, startedAt: Date = new Date()) {
-  const entry = await db.plateQueueEntry.findUniqueOrThrow({ where: { id: entryId } });
-  await db.plateQueueEntry.update({
-    where: { id: entryId },
-    data: {
-      started: true,
-      startedAt,
-      plannedStart: startedAt,
-      plannedFinish: addMinutes(startedAt, entry.printMinutes),
-    },
+/**
+ * Starts a plate. `parts` replaces what's on it (e.g. 4 instead of the 1 the
+ * queue asked for, to fill the plate): finishing it adds those counts to stock,
+ * and the extras become spare. Print time is rescaled by the parts' print
+ * times unless `printMinutes` is given.
+ */
+export async function markStarted(
+  entryId: string,
+  startedAt: Date = new Date(),
+  change?: { parts?: { partId: string; quantity: number }[]; printMinutes?: number },
+) {
+  const entry = await db.plateQueueEntry.findUniqueOrThrow({ where: { id: entryId }, include: { parts: { include: { part: true } } } });
+  let printMinutes = entry.printMinutes;
+  let label = entry.label;
+  const parts = change?.parts?.filter((p) => p.quantity > 0);
+  if (parts && parts.length) {
+    const info = new Map((await db.part.findMany({ where: { id: { in: parts.map((p) => p.partId) } } })).map((p) => [p.id, p]));
+    const oldSum = entry.parts.reduce((s, p) => s + p.part.printMinutes * p.quantity, 0);
+    const newSum = parts.reduce((s, p) => s + (info.get(p.partId)?.printMinutes ?? 0) * p.quantity, 0);
+    printMinutes = change?.printMinutes ?? (oldSum > 0 ? Math.round(entry.printMinutes * (newSum / oldSum)) : Math.round(newSum) || entry.printMinutes);
+    label = parts.map((p) => `${p.quantity}× ${info.get(p.partId)?.name ?? p.partId}`).join(" + ");
+  } else if (change?.printMinutes) printMinutes = change.printMinutes;
+
+  await db.$transaction(async (tx) => {
+    if (parts && parts.length) {
+      await tx.plateQueuePart.deleteMany({ where: { entryId } });
+      for (const p of parts) await tx.plateQueuePart.create({ data: { entryId, partId: p.partId, quantity: p.quantity } });
+    }
+    await tx.plateQueueEntry.update({
+      where: { id: entryId },
+      data: { started: true, startedAt, label, printMinutes, plannedStart: startedAt, plannedFinish: addMinutes(startedAt, printMinutes) },
+    });
   });
   return rebuildQueue();
 }

@@ -6,7 +6,93 @@ import { fmtDateTime, fmtHours } from "../lib/format";
 import { Modal } from "../components/Modal";
 import { Button, Field, PageHeader, Stepper, inputClass } from "../components/ui";
 
-function PlateCard({ entry, onStart, onDone, busy }: { entry: QueueEntry; onStart: () => void; onDone: () => void; busy: boolean }) {
+type StartChange = { parts: { partId: string; quantity: number }[]; printMinutes: number };
+
+/** Change what goes on a plate before starting it (e.g. fill a 1-part plate). Extras end up as spare stock. */
+function AdjustPlate({ entry, onStart, onCancel, busy }: { entry: QueueEntry; onStart: (c: StartChange) => void; onCancel: () => void; busy: boolean }) {
+  const { data: allParts } = partsApi.useList();
+  const [rows, setRows] = useState(entry.parts.map((p) => ({ partId: p.partId, quantity: p.quantity })));
+  const [adding, setAdding] = useState("");
+  const minutesOf = (id: string) => allParts?.find((p) => p.id === id)?.printMinutes ?? entry.parts.find((p) => p.partId === id)?.part?.printMinutes ?? 0;
+  const nameOf = (id: string) => allParts?.find((p) => p.id === id)?.name ?? entry.parts.find((p) => p.partId === id)?.part?.name ?? "Part";
+  const oldSum = entry.parts.reduce((s, p) => s + (p.part?.printMinutes ?? minutesOf(p.partId)) * p.quantity, 0);
+  const newSum = rows.reduce((s, r) => s + minutesOf(r.partId) * r.quantity, 0);
+  // Same rule as the server: scale the plate's time by the parts' print times.
+  const estimate = Math.round(oldSum > 0 ? entry.printMinutes * (newSum / oldSum) : newSum || entry.printMinutes);
+  const [minutes, setMinutes] = useState<string | null>(null);
+  const original = new Map(entry.parts.map((p) => [p.partId, p.quantity]));
+  const extras = rows.reduce((n, r) => n + Math.max(0, r.quantity - (original.get(r.partId) ?? 0)), 0);
+  const active = (allParts ?? []).filter((p) => p.active && !rows.some((r) => r.partId === p.id));
+  const total = rows.reduce((n, r) => n + r.quantity, 0);
+
+  return (
+    <div className="mt-3 space-y-2 rounded-lg border border-neutral-200 bg-white/70 p-3 dark:border-neutral-700 dark:bg-neutral-900/50">
+      {rows.map((r, i) => (
+        <div key={r.partId} className="flex flex-wrap items-center justify-between gap-2">
+          <span className="min-w-0 flex-1 text-sm">
+            {nameOf(r.partId)}
+            {original.has(r.partId) && r.quantity !== original.get(r.partId) && <span className="text-xs text-neutral-500"> (queue asked for {original.get(r.partId)})</span>}
+          </span>
+          <Stepper label={`Quantity of ${nameOf(r.partId)}`} value={r.quantity} onChange={(v) => setRows(rows.map((x, j) => (j === i ? { ...x, quantity: v } : x)))} />
+        </div>
+      ))}
+      {active.length > 0 && (
+        <div className="flex gap-2">
+          <select value={adding} onChange={(e) => setAdding(e.target.value)} aria-label="Add a part to this plate" className={`${inputClass} min-w-0 flex-1`}>
+            <option value="">Add another part…</option>
+            {active.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <Button
+            icon="plus"
+            disabled={!adding}
+            onClick={() => {
+              setRows([...rows, { partId: adding, quantity: 1 }]);
+              setAdding("");
+            }}
+          >
+            Add
+          </Button>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <label htmlFor={`min-${entry.id}`} className="text-neutral-600 dark:text-neutral-400">
+          Print time
+        </label>
+        <input
+          id={`min-${entry.id}`}
+          type="number"
+          min="1"
+          inputMode="numeric"
+          value={minutes ?? estimate}
+          onChange={(e) => setMinutes(e.target.value)}
+          className={`${inputClass} !w-24 tabular-nums`}
+        />
+        <span className="text-neutral-500">min{minutes == null ? " (estimated)" : ""}</span>
+        {extras > 0 && <span className="text-xs text-emerald-700 dark:text-emerald-400">+{extras} extra go to stock when done</span>}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="primary"
+          icon="play"
+          disabled={busy || total === 0}
+          onClick={() => onStart({ parts: rows.filter((r) => r.quantity > 0), printMinutes: Math.max(1, Math.round(Number(minutes ?? estimate)) || estimate) })}
+        >
+          Start with {total} part{total === 1 ? "" : "s"}
+        </Button>
+        <Button variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function PlateCard({ entry, onStart, onDone, busy }: { entry: QueueEntry; onStart: (change?: StartChange) => void; onDone: () => void; busy: boolean }) {
+  const [adjusting, setAdjusting] = useState(false);
   const now = Date.now();
   const finish = new Date(entry.plannedFinish).getTime();
   const start = new Date(entry.startedAt ?? entry.plannedStart).getTime();
@@ -35,15 +121,33 @@ function PlateCard({ entry, onStart, onDone, busy }: { entry: QueueEntry; onStar
           </div>
         </div>
         {!entry.started ? (
-          <Button icon="play" onClick={onStart} disabled={busy} className="w-full sm:w-auto">
-            Start
-          </Button>
+          !adjusting && (
+            <div className="flex w-full gap-2 sm:w-auto">
+              <Button icon="edit" onClick={() => setAdjusting(true)} disabled={busy} className="flex-1 sm:flex-none">
+                Adjust
+              </Button>
+              <Button icon="play" onClick={() => onStart()} disabled={busy} className="flex-1 sm:flex-none">
+                Start
+              </Button>
+            </div>
+          )
         ) : (
           <Button variant="success" icon="check" onClick={onDone} disabled={busy} className="w-full sm:w-auto">
             {finished ? "Take off · Done" : "Done"}
           </Button>
         )}
       </div>
+      {!entry.started && adjusting && (
+        <AdjustPlate
+          entry={entry}
+          busy={busy}
+          onCancel={() => setAdjusting(false)}
+          onStart={(c) => {
+            onStart(c);
+            setAdjusting(false);
+          }}
+        />
+      )}
       {entry.started && (
         <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/10" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label="Print progress">
           <div className={`h-full rounded-full ${finished ? "bg-emerald-600" : "bg-amber-500"}`} style={{ width: `${pct}%` }} />
@@ -106,7 +210,7 @@ export function Dashboard() {
                   <span className="font-normal normal-case text-neutral-500">· {sorted.length ? `${sorted.length} plate${sorted.length > 1 ? "s" : ""}` : "idle"}</span>
                 </h2>
                 {sorted.map((entry) => (
-                  <PlateCard key={entry.id} entry={entry} busy={starting || finishing} onStart={() => start(entry.id)} onDone={() => finish(entry.id)} />
+                  <PlateCard key={entry.id} entry={entry} busy={starting || finishing} onStart={(change) => start(change ? { id: entry.id, ...change } : entry.id)} onDone={() => finish(entry.id)} />
                 ))}
                 {sorted.length === 0 && (
                   <p className="rounded-xl border border-dashed border-neutral-300 p-4 text-sm text-neutral-500 dark:border-neutral-700">Nothing queued for this printer.</p>
