@@ -323,7 +323,22 @@ function OrderCard({
             <>
               <div className="mt-1.5 text-sm whitespace-pre-line text-neutral-700 dark:text-neutral-300">{order.itemsRaw}</div>
               {order.parts.length > 0 ? (
-                <div className="mt-1 text-xs text-neutral-500">Needs {order.parts.map((p) => `${p.quantity}× ${p.part?.name ?? p.partId}`).join(", ")}</div>
+                <>
+                  <div className="mt-1 text-xs text-neutral-500">Needs {order.parts.map((p) => `${p.quantity}× ${p.part?.name ?? p.partId}`).join(", ")}</div>
+                  {!order.packed && (order.shortage?.length ?? 0) > 0 && (
+                    <div className="mt-1 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
+                      {order.readyByHand ? "Marked ready by hand, but the stock count is short: " : "Waiting on: "}
+                      {order.shortage!
+                        .map((s) =>
+                          s.onHand === 0
+                            ? `${s.need}× ${s.name} (none on the shelf)`
+                            : `${s.need}× ${s.name} (${s.onHand} on the shelf, ${s.heldByOlder === s.onHand ? "all" : s.heldByOlder} held by older orders)`,
+                        )
+                        .join("; ")}
+                      {!order.readyByHand && ". Update the count in Printed Stock, or set the status to Ready if it's on the shelf."}
+                    </div>
+                  )}
+                </>
               ) : (
                 !order.packed && (
                   <div className="mt-1.5 inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-amber-100 px-2.5 text-xs font-semibold text-amber-900 dark:bg-amber-950 dark:text-amber-200">

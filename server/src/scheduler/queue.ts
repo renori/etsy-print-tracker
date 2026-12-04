@@ -186,32 +186,64 @@ export async function logPrint(input: LogPrintInput) {
   return rebuildQueue();
 }
 
-/**
- * Walks open orders oldest-first, reserving stock FIFO, flipping
- * NEEDS_PRINTING -> READY_FROM_STOCK as soon as enough is on hand. Never
- * moves an order backward or past READY_FROM_STOCK automatically.
- */
-export async function recomputeOrderReadiness() {
-  const parts = await db.part.findMany();
-  const pool = new Map(parts.map((p) => [p.id, p.onHand]));
-  const READY = [ORDER_STATUS.READY_FROM_STOCK, ORDER_STATUS.READY_LABEL_BOUGHT] as string[];
+export interface Shortage {
+  partId: string;
+  name: string;
+  /** How many this order needs. */
+  need: number;
+  /** Total on the shelf. */
+  onHand: number;
+  /** Of those, how many older open orders are already holding. */
+  heldByOlder: number;
+}
 
-  // Packed orders already have their parts in the box (not in the pool), so they're left alone.
+const OPEN_UNPACKED = [ORDER_STATUS.NEEDS_PRINTING, ORDER_STATUS.PRINTING, ORDER_STATUS.READY_FROM_STOCK, ORDER_STATUS.READY_LABEL_BOUGHT] as string[];
+const READY = [ORDER_STATUS.READY_FROM_STOCK, ORDER_STATUS.READY_LABEL_BOUGHT] as string[];
+
+/**
+ * Hands out shelf stock to unpacked open orders, oldest first. For each order:
+ * whether its parts are all covered, and if not, which part is short and why
+ * (none on hand, or held by older orders).
+ */
+export async function stockAllocation(): Promise<Map<string, { covered: boolean; short: Shortage[] }>> {
+  const parts = await db.part.findMany({ select: { id: true, name: true, onHand: true } });
+  const byId = new Map(parts.map((p) => [p.id, p]));
+  const pool = new Map(parts.map((p) => [p.id, p.onHand]));
+  // Packed orders already have their parts in the box (not on the shelf), so they're left out.
   const orders = await db.order.findMany({
-    where: { packed: false, status: { in: [ORDER_STATUS.NEEDS_PRINTING, ...READY] } },
+    where: { packed: false, status: { in: OPEN_UNPACKED } },
     include: { parts: true },
     orderBy: { orderedAt: "asc" },
   });
-
+  const out = new Map<string, { covered: boolean; short: Shortage[] }>();
   for (const order of orders) {
-    const canFulfill = order.parts.every((p) => (pool.get(p.partId) ?? 0) >= p.quantity);
+    const short = order.parts
+      .filter((p) => (pool.get(p.partId) ?? 0) < p.quantity)
+      .map((p) => {
+        const part = byId.get(p.partId);
+        const onHand = part?.onHand ?? 0;
+        return { partId: p.partId, name: part?.name ?? "Unknown part", need: p.quantity, onHand, heldByOlder: Math.max(0, onHand - (pool.get(p.partId) ?? 0)) };
+      });
+    const covered = short.length === 0;
+    if (covered) for (const p of order.parts) pool.set(p.partId, (pool.get(p.partId) ?? 0) - p.quantity);
+    out.set(order.id, { covered, short });
+  }
+  return out;
+}
+
+/**
+ * Moves unpacked open orders between "Needs printing" / "Printing" and
+ * "Ready" as stock comes and goes (oldest orders get stock first). An order
+ * set to Ready by hand stays Ready.
+ */
+export async function recomputeOrderReadiness() {
+  const alloc = await stockAllocation();
+  const orders = await db.order.findMany({ where: { id: { in: [...alloc.keys()] } }, select: { id: true, status: true, labelBought: true, readyByHand: true } });
+  for (const order of orders) {
+    const { covered } = alloc.get(order.id)!;
     let next = order.status;
-    if (canFulfill) {
-      for (const p of order.parts) pool.set(p.partId, (pool.get(p.partId) ?? 0) - p.quantity);
-      next = order.labelBought ? ORDER_STATUS.READY_LABEL_BOUGHT : ORDER_STATUS.READY_FROM_STOCK;
-    } else if (READY.includes(order.status)) {
-      next = ORDER_STATUS.NEEDS_PRINTING;
-    }
+    if (covered || order.readyByHand) next = order.labelBought ? ORDER_STATUS.READY_LABEL_BOUGHT : ORDER_STATUS.READY_FROM_STOCK;
+    else if (READY.includes(order.status)) next = ORDER_STATUS.NEEDS_PRINTING;
     if (next !== order.status) await db.order.update({ where: { id: order.id }, data: { status: next } });
   }
 

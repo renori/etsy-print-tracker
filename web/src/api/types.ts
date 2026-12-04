@@ -144,6 +144,10 @@ export interface Order {
   shipWeightOz?: number | null;
   /** Packed weight the server worked out (or the typed one). */
   weight?: { oz: number; basis: "typed" | "box" | "parts" | "estimated"; box: string | null } | null;
+  /** Not ready yet: which parts are short and why (none on the shelf, or held by older orders). */
+  shortage?: { partId: string; name: string; need: number; onHand: number; heldByOlder: number }[];
+  /** Set to Ready by hand: stays Ready regardless of the stock count. */
+  readyByHand?: boolean;
   /** While open: what it should earn (sale − tax − estimated Etsy fees − label − production). */
   saleEstimate?: { total: number; tax: number; fees: number; label: number | null; labelFrom: string; production: number | null; net: number | null; gaps: string[] } | null;
   /** Pirate Ship Simple Export Rate for orders going abroad. */

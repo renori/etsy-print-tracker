@@ -5,9 +5,15 @@ import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react
 import App from "./App";
 import "./index.css";
 
-// Any change anywhere can move the dashboard numbers, so refresh them after every save.
+// Any change anywhere can move the dashboard numbers and order statuses (a stock count, a finished
+// plate, a logged print...), so refresh both after every save.
 const queryClient: QueryClient = new QueryClient({
-  mutationCache: new MutationCache({ onSuccess: () => queryClient.invalidateQueries({ queryKey: ["summary"] }) }),
+  mutationCache: new MutationCache({
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["summary"] });
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+    },
+  }),
 });
 
 createRoot(document.getElementById("root")!).render(

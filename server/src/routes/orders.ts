@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { db } from "../lib/db.js";
 import { ORDER_STATUS, ORDER_STATUSES } from "../lib/constants.js";
-import { rebuildQueue } from "../scheduler/queue.js";
+import { rebuildQueue, stockAllocation } from "../scheduler/queue.js";
 import { boxForOrder } from "../lib/boxes.js";
 import { moveStock } from "../lib/stock.js";
 import { profit, refreshLabelEstimates } from "../lib/financials.js";
@@ -64,8 +64,8 @@ export default async function orderRoutes(app: FastifyInstance) {
       include: ORDER_INCLUDE,
       orderBy: { orderedAt: "desc" },
     });
-    const [ctx, est] = await Promise.all([quoteContext(), saleEstimateContext()]);
-    return rows.map((o) => withBox(o, ctx, est));
+    const [ctx, est, alloc] = await Promise.all([quoteContext(), saleEstimateContext(), stockAllocation()]);
+    return rows.map((o) => ({ ...withBox(o, ctx, est), shortage: alloc.get(o.id)?.short ?? [] }));
   });
 
   app.get("/orders/:id", async (req) => {
@@ -100,6 +100,8 @@ export default async function orderRoutes(app: FastifyInstance) {
     }
     if (parts && existing.packed) return reply.code(409).send({ error: "This order is already packed: un-pack it first to change its parts." });
     if (parts) link.partsManual = true;
+    // Ready picked by hand sticks (you know it's on the shelf); picking anything else hands it back to the stock count.
+    const handReady = rest.status !== undefined ? { readyByHand: rest.status === ORDER_STATUS.READY_FROM_STOCK || rest.status === ORDER_STATUS.READY_LABEL_BOUGHT } : {};
 
     await db.$transaction(async (tx) => {
       if (parts) {
@@ -110,6 +112,7 @@ export default async function orderRoutes(app: FastifyInstance) {
         data: {
           ...rest,
           ...link,
+          ...handReady,
           ...(packed !== undefined ? { packed } : {}),
           ...(labelBought !== undefined && labelBought !== existing.labelBought ? { labelBought, labelBoughtAt: labelBought ? new Date() : null } : {}),
           ...(parts ? { parts: { create: parts } } : {}),
