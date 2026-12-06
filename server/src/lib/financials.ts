@@ -220,7 +220,8 @@ type OrderWithParts = Parameters<QuoteCtx["quote"]>[0] & { shippingPaid: number 
  * Pirate Ship's Simple Export Rate for its weight (labels bought on Pirate Ship
  * never show up in Etsy's ledger); otherwise an estimate from past labels.
  */
-function guessLabel(o: OrderWithParts, past: PastLabel[], ctx: QuoteCtx): { cost: number; source: string; note: string } | null {
+function guessLabel(o: OrderWithParts & { shipWith?: string | null }, past: PastLabel[], ctx: QuoteCtx): { cost: number; source: string; note: string } | null {
+  if (o.shipWith) return { cost: 0, source: "combined", note: `ships in the same package as #${o.shipWith}` };
   const { exportQuote: q } = ctx.quote(o);
   if (q) {
     const how = q.weight.basis === "typed" ? "typed weight" : q.weight.basis === "box" ? `${q.weight.box} box weight` : q.weight.basis === "parts" ? "parts + box weight" : "estimated weight";
@@ -248,6 +249,7 @@ async function labelFor(order: OrderRow, refs: SaleRefs): Promise<{ cost: number
   if (order.labelCostSource === "manual") return null;
   if (order.labelCostSource == null && order.labelCost != null) return null; // imported from the sheet
   if (order.digital) return { cost: 0, source: "digital" }; // downloads have no label
+  if (order.shipWith) return { cost: 0, source: "combined", note: `ships in the same package as #${order.shipWith}` };
 
   if (refs.shipmentIds.length) {
     const direct = await db.etsyLedgerEntry.findMany({ where: { ledgerType: "shipping_labels", referenceId: { in: refs.shipmentIds } } });
@@ -283,7 +285,7 @@ async function labelFor(order: OrderRow, refs: SaleRefs): Promise<{ cost: number
  */
 export async function refreshLabelEstimates(): Promise<number> {
   const orders = await db.order.findMany({
-    where: { digital: false, OR: [{ labelCostSource: { in: ["estimate", "quote"] } }, { status: "SHIPPED", labelCost: null }] },
+    where: { digital: false, OR: [{ labelCostSource: { in: ["estimate", "quote", "combined"] } }, { status: "SHIPPED", labelCost: null }, { shipWith: { not: null }, labelCostSource: { not: "manual" } }] },
     include: { parts: { include: { part: true } } },
   });
   if (!orders.length) return 0;

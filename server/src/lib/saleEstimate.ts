@@ -73,6 +73,7 @@ type EstimateOrder = {
   packageType: string | null;
   labelCost: number | null;
   labelCostSource: string | null;
+  shipWith?: string | null;
   etsyLines: string | null;
   parts: { quantity: number; part?: { cost: number; packageType: string | null } | null }[];
 };
@@ -87,6 +88,7 @@ export function estimateSale(o: EstimateOrder, ctx: { past: PastLabel[]; feeScal
   let label: number | null = null;
   let labelFrom = "";
   if (o.digital) [label, labelFrom] = [0, "digital, no label"];
+  else if (o.shipWith) [label, labelFrom] = [0, `ships with #${o.shipWith}`];
   else if (o.labelCost != null && o.labelCostSource !== "estimate" && o.labelCostSource !== "quote") [label, labelFrom] = [o.labelCost, "label cost on the order"];
   else if (exportQuote) [label, labelFrom] = [exportQuote.price, "Simple Export quote"];
   else {

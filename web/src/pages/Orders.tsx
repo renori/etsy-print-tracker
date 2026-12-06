@@ -1,4 +1,6 @@
-import { useMemo, useState } from "react";
+import { createContext, useContext, useMemo, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { api } from "../api/client";
 import { boxesApi, ordersApi, usePackOrders, useShipOrders } from "../api/resources";
 import type { Box, Order, OrderStatus } from "../api/types";
 import { fmtDate, fmtMoney } from "../lib/format";
@@ -32,6 +34,7 @@ function summarize(selected: Order[], boxes: Box[]): { lines: BoxLine[]; noBox: 
   let noBox = 0;
   for (const o of selected) {
     if (o.packed) continue; // its box is already off the shelf
+    if (o.shipWith) continue; // goes in another order's box
     if (!o.boxName) {
       noBox++;
       continue;
@@ -48,6 +51,34 @@ function summarize(selected: Order[], boxes: Box[]): { lines: BoxLine[]; noBox: 
     })
     .sort((a, b) => b.needed - a.needed);
   return { lines, noBox };
+}
+
+/** "13x10x3" → 390 (for picking the biggest box). */
+const boxVolume = (name: string) => {
+  const d = name.match(/\d+(\.\d+)?/g);
+  return d && d.length >= 3 ? d.slice(0, 3).reduce((a, x) => a * parseFloat(x), 1) : 0;
+};
+
+/** "Ships with #123 · Split" on a ride-along order; "Package for 3 orders" on its main order. */
+/** Every open order, for working out who shares a package. */
+const AllOrders = createContext<Order[]>([]);
+
+function PackageTag({ order }: { order: Order }) {
+  const all = useContext(AllOrders);
+  const qc = useQueryClient();
+  const split = useMutation({ mutationFn: () => api.post(`/orders/${order.id}/split`, {}), onSuccess: () => qc.invalidateQueries({ queryKey: ["orders"] }) });
+  const riders = all.filter((o) => o.shipWith === order.etsyOrderId).length;
+  if (!order.shipWith && riders === 0) return null;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5 text-xs">
+      <span className="rounded-full bg-violet-100 px-2 py-0.5 font-medium text-violet-800 dark:bg-violet-950 dark:text-violet-300">
+        {order.shipWith ? `Ships with #${order.shipWith}` : `Package for ${riders + 1} orders${order.boxName ? ` · ${order.boxName}` : ""}`}
+      </span>
+      <button type="button" onClick={(e) => (e.preventDefault(), split.mutate())} disabled={split.isPending} className="min-h-8 text-violet-700 underline dark:text-violet-400">
+        Split
+      </button>
+    </span>
+  );
 }
 
 type GroupBy = "status" | "box" | "destination" | "packing";
@@ -81,16 +112,28 @@ const destination = (o: Order) => {
 };
 const boxOf = (o: Order) => o.boxName || "No box set";
 
-function groupOrders(orders: Order[], by: GroupBy): { key: string; label: string; orders: Order[] }[] {
+/** Orders in the same package sit together: each main order, then the orders riding along with it. */
+function packageOrder(orders: Order[]): Order[] {
+  const byId = new Map(orders.map((o) => [o.etsyOrderId, o]));
+  const anchor = (o: Order) => (o.shipWith && byId.get(o.shipWith)) || o;
+  return [...orders].sort(
+    (a, b) => +new Date(anchor(a).orderedAt) - +new Date(anchor(b).orderedAt) || anchor(a).etsyOrderId.localeCompare(anchor(b).etsyOrderId) || Number(!!a.shipWith) - Number(!!b.shipWith),
+  );
+}
+
+function groupOrders(all: Order[], by: GroupBy): { key: string; label: string; orders: Order[] }[] {
+  const orders = packageOrder(all);
   if (by === "status") return [{ key: "all", label: "", orders }];
+  const byId = new Map(orders.map((o) => [o.etsyOrderId, o]));
   const map = new Map<string, { key: string; label: string; orders: Order[] }>();
-  for (const o of orders) {
+  for (const o0 of orders) {
+    const o = (o0.shipWith && byId.get(o0.shipWith)) || o0; // a ride-along is grouped with its package
     const d = destination(o);
     const b = boxOf(o);
     const [key, label] =
       by === "box" ? [`${b === "No box set" ? "~" : ""}${b}`, b] : by === "destination" ? [d.key, d.label] : [`${d.key}|${b === "No box set" ? "~" : ""}${b}`, o.digital ? d.label : `${d.label} · ${b}`];
     const g = map.get(key) ?? { key, label, orders: [] };
-    g.orders.push(o);
+    g.orders.push(o0);
     map.set(key, g);
   }
   return [...map.values()].sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }));
@@ -104,6 +147,7 @@ export function Orders() {
   const { mutate: ship, isPending: shipping } = useShipOrders();
   const { data: boxes } = boxesApi.useList();
   const { mutate: update } = ordersApi.useUpdate();
+  const qc = useQueryClient();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [groupBy, setGroupBy] = useState<GroupBy>(() => readPref<GroupBy>(GROUP_KEY, "status"));
   const [readyOnly, setReadyOnly] = useState<boolean>(() => readPref(READY_KEY, false));
@@ -114,6 +158,27 @@ export function Orders() {
   const handled = open.filter((o) => o.packed && o.labelBought);
   const todo = open.filter((o) => !(o.packed && o.labelBought));
   const shown = readyOnly ? todo.filter(isReady) : todo;
+  // Same buyer, same country, several open unpacked orders not combined yet: suggest one package.
+  const combineSuggestions = useMemo(() => {
+    const groups = new Map<string, Order[]>();
+    for (const o of open) {
+      if (o.packed || o.digital) continue;
+      const k = `${o.buyerName.trim().toLowerCase()}|${(o.shipCountry || "US").toUpperCase()}`;
+      groups.set(k, [...(groups.get(k) ?? []), o]);
+    }
+    return [...groups.values()]
+      .filter((g) => g.length > 1)
+      .map((g) => {
+        const mainIds = new Set(g.map((o) => o.shipWith ?? o.etsyOrderId));
+        return { orders: g, combined: mainIds.size === 1 };
+      })
+      .filter((g) => !g.combined)
+      .map((g) => ({ ...g, box: g.orders.map((o) => o.boxName).filter((b): b is string => !!b).sort((a, b) => boxVolume(b) - boxVolume(a))[0] ?? null }));
+  }, [open]);
+  const combine = useMutation({
+    mutationFn: (ids: string[]) => api.post<{ main: string; box: string | null }>("/orders/consolidate", { ids }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["orders"] }),
+  });
   const groups = groupOrders(shown, groupBy);
   const selectedOrders = open.filter((o) => selected.has(o.id));
   const estNet = open.reduce((a, o) => (o.saleEstimate?.net != null ? { sum: a.sum + o.saleEstimate.net, count: a.count + 1 } : a), { sum: 0, count: 0 });
@@ -129,6 +194,7 @@ export function Orders() {
   }
 
   return (
+    <AllOrders.Provider value={open}>
     <div>
       <PageHeader
         title="Active Orders"
@@ -178,6 +244,25 @@ export function Orders() {
             )
           }
         />
+      )}
+
+      {combineSuggestions.length > 0 && (
+        <section aria-label="Ship together" className="mb-4 rounded-xl border border-violet-200 bg-violet-50 p-3.5 dark:border-violet-900 dark:bg-violet-950/40">
+          <h2 className="text-sm font-semibold text-violet-900 dark:text-violet-200">Ship together?</h2>
+          <ul className="mt-1.5 space-y-2">
+            {combineSuggestions.map((g) => (
+              <li key={g.orders[0].id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span className="text-violet-950 dark:text-violet-100">
+                  <b>{g.orders[0].buyerName}</b> has {g.orders.length} open orders ({g.orders.map((o) => `#${o.etsyOrderId}`).join(", ")})
+                </span>
+                <Button size="sm" disabled={combine.isPending} onClick={() => combine.mutate(g.orders.map((o) => o.id))}>
+                  Combine into one {g.box ?? "package"}
+                </Button>
+              </li>
+            ))}
+          </ul>
+          {combine.error && <p className="mt-1 text-sm text-red-700">{(combine.error as Error).message}</p>}
+        </section>
       )}
 
       <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -307,6 +392,7 @@ export function Orders() {
         </div>
       )}
     </div>
+    </AllOrders.Provider>
   );
 }
 
@@ -435,7 +521,10 @@ function CompactOrder({
           {!ready && !order.packed && <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${PILL[order.status]}`}>{STATUS_LABEL[order.status]}</span>}
         </div>
         <div className="truncate text-xs text-neutral-600 dark:text-neutral-400">{items}</div>
-        <button type="button" onClick={() => setOpen(true)} className="text-xs text-indigo-700 underline dark:text-indigo-400">
+        <div>
+          <PackageTag order={order} />
+        </div>
+        <button type="button" onClick={() => setOpen(true)} className="block min-h-7 text-xs text-indigo-700 underline dark:text-indigo-400">
           Details
         </button>
       </div>
@@ -491,8 +580,9 @@ function OrderCard({
               <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${PILL[order.status]}`}>{STATUS_LABEL[order.status]}</span>
             )}
           </div>
-          <div className="text-xs text-neutral-500">
+          <div className="flex flex-wrap items-center gap-x-2 text-xs text-neutral-500">
             <EtsyOrderLink id={order.etsyOrderId} />
+            <PackageTag order={order} />
           </div>
           {handled ? (
             <div className="mt-1 text-sm">

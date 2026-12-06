@@ -206,6 +206,8 @@ model Order {
   /// once read so later financial checks don't call Etsy again. JSON.
   etsyRefs        String?
   etsyRefsAt      DateTime?
+  /// Shipped in the same package as this other order (its Etsy order #): no box or label of its own.
+  shipWith        String?
   /// Set to Ready by hand: stays Ready even if the stock count says otherwise (until packed).
   readyByHand     Boolean     @default(false)
   /// Parts were picked by hand on the order: Listing Map changes leave them alone.

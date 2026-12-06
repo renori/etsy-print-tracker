@@ -146,6 +146,8 @@ export interface Order {
   weight?: { oz: number; basis: "typed" | "box" | "parts" | "estimated"; box: string | null } | null;
   /** Not ready yet: which parts are short and why (none on the shelf, or held by older orders). */
   shortage?: { partId: string; name: string; need: number; onHand: number; heldByOlder: number }[];
+  /** Ships in the same package as this other order (its Etsy order #): no box or label of its own. */
+  shipWith?: string | null;
   /** Set to Ready by hand: stays Ready regardless of the stock count. */
   readyByHand?: boolean;
   /** While open: what it should earn (sale − tax − estimated Etsy fees − label − production). */

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "../lib/db.js";
 import { ORDER_STATUS, ORDER_STATUSES } from "../lib/constants.js";
 import { rebuildQueue, stockAllocation } from "../scheduler/queue.js";
-import { boxForOrder } from "../lib/boxes.js";
+import { boxForOrder, volume } from "../lib/boxes.js";
 import { moveStock } from "../lib/stock.js";
 import { profit, refreshLabelEstimates } from "../lib/financials.js";
 import { quoteContext } from "../lib/exportRate.js";
@@ -54,6 +54,14 @@ type EstCtx = Awaited<ReturnType<typeof saleEstimateContext>>;
 function withBox<T extends Parameters<Quoter["quote"]>[0] & Parameters<typeof estimateSale>[0]>(order: T, ctx: Quoter, est?: EstCtx) {
   const q = ctx.quote(order);
   return { ...order, boxName: boxForOrder(order), ...q, saleEstimate: est ? estimateSale(order, est, q.exportQuote) : null };
+}
+
+/** The given orders plus every order sharing a package with them. */
+async function withPackageMates(ids: string[]): Promise<string[]> {
+  const picked = await db.order.findMany({ where: { id: { in: ids } }, select: { etsyOrderId: true, shipWith: true } });
+  const mains = [...new Set(picked.map((o) => o.shipWith ?? o.etsyOrderId))];
+  const mates = await db.order.findMany({ where: { OR: [{ etsyOrderId: { in: mains } }, { shipWith: { in: mains } }] }, select: { id: true } });
+  return [...new Set([...ids, ...mates.map((m) => m.id)])];
 }
 
 export default async function orderRoutes(app: FastifyInstance) {
@@ -119,7 +127,17 @@ export default async function orderRoutes(app: FastifyInstance) {
         },
       });
 
-      if (packed !== undefined && packed !== existing.packed) await moveStock(tx, id, packed ? -1 : 1);
+      if (packed !== undefined && packed !== existing.packed) {
+        await moveStock(tx, id, packed ? -1 : 1);
+        // Orders in the same package are packed (or un-packed) together.
+        const mates = await tx.order.findMany({
+          where: { id: { not: id }, packed: !packed, status: { not: ORDER_STATUS.SHIPPED }, OR: [{ shipWith: existing.shipWith ?? existing.etsyOrderId }, { etsyOrderId: existing.shipWith ?? "\u0000" }] },
+        });
+        for (const m of mates) {
+          await tx.order.update({ where: { id: m.id }, data: { packed } });
+          await moveStock(tx, m.id, packed ? -1 : 1);
+        }
+      }
     });
 
     if (rest.labelCost !== undefined) {
@@ -143,9 +161,47 @@ export default async function orderRoutes(app: FastifyInstance) {
     return withBox(await db.order.findUniqueOrThrow({ where: { id }, include: ORDER_INCLUDE }), await quoteContext());
   });
 
+  /**
+   * Ship several open orders in one package: the one needing the biggest box
+   * becomes the main order (that box is the package); the others ride along
+   * with no box or label of their own.
+   */
+  app.post("/orders/consolidate", async (req, reply) => {
+    const { ids } = z.object({ ids: z.array(z.string()).min(2).max(20) }).parse(req.body);
+    const orders = await db.order.findMany({ where: { id: { in: ids } }, include: { parts: { include: { part: true } } } });
+    if (orders.length !== ids.length) return reply.code(404).send({ error: "Some of those orders no longer exist." });
+    if (orders.some((o) => o.status === ORDER_STATUS.SHIPPED)) return reply.code(409).send({ error: "Shipped orders can't be combined." });
+    if (orders.some((o) => o.packed)) return reply.code(409).send({ error: "Un-pack these orders first, then combine them." });
+    // Bring in anything already riding along with these, so a group is never split by accident.
+    const own = (o: (typeof orders)[number]) => ({ ...o, shipWith: null });
+    const boxed = orders.map((o) => ({ o, box: boxForOrder(own(o)) }));
+    boxed.sort((a, b) => volume(b.box ?? "") - volume(a.box ?? "") || a.o.orderedAt.getTime() - b.o.orderedAt.getTime());
+    const main = boxed[0];
+    await db.$transaction([
+      db.order.update({ where: { id: main.o.id }, data: { shipWith: null, ...(main.box ? { packageType: main.box } : {}) } }),
+      ...boxed.slice(1).map(({ o }) => db.order.update({ where: { id: o.id }, data: { shipWith: main.o.etsyOrderId } })),
+      db.order.updateMany({ where: { shipWith: { in: boxed.slice(1).map(({ o }) => o.etsyOrderId) } }, data: { shipWith: main.o.etsyOrderId } }),
+    ]);
+    await refreshLabelEstimates();
+    await rebuildQueue();
+    return { main: main.o.etsyOrderId, box: main.box, combined: boxed.length };
+  });
+
+  /** Undo a combine: every order in the group ships on its own again. */
+  app.post("/orders/:id/split", async (req) => {
+    const { id } = req.params as { id: string };
+    const o = await db.order.findUniqueOrThrow({ where: { id } });
+    const mainId = o.shipWith ?? o.etsyOrderId;
+    await db.order.updateMany({ where: { shipWith: mainId }, data: { shipWith: null } });
+    await refreshLabelEstimates();
+    await rebuildQueue();
+    return { ok: true };
+  });
+
   /** Pack (or un-pack) several orders at once; orders already in that state are skipped. */
   app.post("/orders/pack", async (req) => {
-    const { ids, packed } = z.object({ ids: z.array(z.string()).min(1).max(500), packed: z.boolean().default(true) }).parse(req.body);
+    const { ids: picked, packed } = z.object({ ids: z.array(z.string()).min(1).max(500), packed: z.boolean().default(true) }).parse(req.body);
+    const ids = await withPackageMates(picked);
     const targets = await db.order.findMany({ where: { id: { in: ids }, packed: !packed, status: { not: ORDER_STATUS.SHIPPED } } });
     await db.$transaction(async (tx) => {
       for (const o of targets) {
@@ -159,7 +215,8 @@ export default async function orderRoutes(app: FastifyInstance) {
 
   /** After a drop-off: mark orders shipped so they move to Completed Orders. */
   app.post("/orders/ship", async (req) => {
-    const { ids } = z.object({ ids: z.array(z.string()).min(1).max(500) }).parse(req.body);
+    const { ids: picked } = z.object({ ids: z.array(z.string()).min(1).max(500) }).parse(req.body);
+    const ids = await withPackageMates(picked);
     const now = new Date();
     const { count } = await db.order.updateMany({
       where: { id: { in: ids }, status: { not: ORDER_STATUS.SHIPPED } },
