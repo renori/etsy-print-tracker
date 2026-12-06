@@ -50,6 +50,52 @@ function summarize(selected: Order[], boxes: Box[]): { lines: BoxLine[]; noBox: 
   return { lines, noBox };
 }
 
+type GroupBy = "status" | "box" | "destination" | "packing";
+const GROUP_LABELS: Record<GroupBy, string> = { status: "Status", box: "Box size", destination: "Destination", packing: "Packing" };
+const GROUP_KEY = "orders.groupBy";
+const READY_KEY = "orders.readyOnly";
+const readPref = <T,>(key: string, fallback: T): T => {
+  try {
+    const v = localStorage.getItem(key);
+    return v == null ? fallback : (JSON.parse(v) as T);
+  } catch {
+    return fallback;
+  }
+};
+const writePref = (key: string, v: unknown) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(v));
+  } catch {
+    /* private mode: don't remember */
+  }
+};
+
+/** Ready to pack: not packed yet, and its parts are on the shelf (or set Ready by hand). */
+const isReady = (o: Order) => !o.packed && (o.status === "READY_FROM_STOCK" || o.status === "READY_LABEL_BOUGHT");
+const destination = (o: Order) => {
+  if (o.digital) return { key: "3", label: "Digital (nothing to ship)" };
+  const c = (o.shipCountry || "US").toUpperCase();
+  if (c === "US") return { key: "0", label: "Domestic" };
+  if (c === "CA") return { key: "1", label: "Canada" };
+  return { key: "2", label: "International" };
+};
+const boxOf = (o: Order) => o.boxName || "No box set";
+
+function groupOrders(orders: Order[], by: GroupBy): { key: string; label: string; orders: Order[] }[] {
+  if (by === "status") return [{ key: "all", label: "", orders }];
+  const map = new Map<string, { key: string; label: string; orders: Order[] }>();
+  for (const o of orders) {
+    const d = destination(o);
+    const b = boxOf(o);
+    const [key, label] =
+      by === "box" ? [`${b === "No box set" ? "~" : ""}${b}`, b] : by === "destination" ? [d.key, d.label] : [`${d.key}|${b === "No box set" ? "~" : ""}${b}`, o.digital ? d.label : `${d.label} · ${b}`];
+    const g = map.get(key) ?? { key, label, orders: [] };
+    g.orders.push(o);
+    map.set(key, g);
+  }
+  return [...map.values()].sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }));
+}
+
 export function Orders() {
   const confirm = useConfirm();
   // New Etsy orders arrive via the server's 15-minute sync; re-check every minute so they show up without a reload.
@@ -59,12 +105,16 @@ export function Orders() {
   const { data: boxes } = boxesApi.useList();
   const { mutate: update } = ordersApi.useUpdate();
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [groupBy, setGroupBy] = useState<GroupBy>(() => readPref<GroupBy>(GROUP_KEY, "status"));
+  const [readyOnly, setReadyOnly] = useState<boolean>(() => readPref(READY_KEY, false));
 
   const open = (data ?? []).filter((o) => o.status !== "SHIPPED").sort((a, b) => new Date(a.orderedAt).getTime() - new Date(b.orderedAt).getTime());
   const unpacked = open.filter((o) => !o.packed);
   // Packed + label bought = nothing left to do but drop it off.
   const handled = open.filter((o) => o.packed && o.labelBought);
   const todo = open.filter((o) => !(o.packed && o.labelBought));
+  const shown = readyOnly ? todo.filter(isReady) : todo;
+  const groups = groupOrders(shown, groupBy);
   const selectedOrders = open.filter((o) => selected.has(o.id));
   const estNet = open.reduce((a, o) => (o.saleEstimate?.net != null ? { sum: a.sum + o.saleEstimate.net, count: a.count + 1 } : a), { sum: 0, count: 0 });
   const summary = useMemo(() => summarize(selectedOrders, boxes ?? []), [selectedOrders, boxes]);
@@ -130,20 +180,88 @@ export function Orders() {
         />
       )}
 
+      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div role="radiogroup" aria-label="Group orders by" className="inline-flex rounded-lg border border-neutral-200 bg-white p-0.5 dark:border-neutral-800 dark:bg-neutral-900">
+          {(Object.keys(GROUP_LABELS) as GroupBy[]).map((g) => (
+            <button
+              key={g}
+              type="button"
+              role="radio"
+              aria-checked={groupBy === g}
+              onClick={() => {
+                setGroupBy(g);
+                writePref(GROUP_KEY, g);
+              }}
+              className={`min-h-9 rounded-md px-3 text-sm ${groupBy === g ? "bg-indigo-600 font-medium text-white" : "text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"}`}
+            >
+              {GROUP_LABELS[g]}
+            </button>
+          ))}
+        </div>
+        <label className="inline-flex min-h-9 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={readyOnly}
+            onChange={(e) => {
+              setReadyOnly(e.target.checked);
+              writePref(READY_KEY, e.target.checked);
+            }}
+          />
+          Ready to pack only
+          {readyOnly && todo.length > shown.length && <span className="text-neutral-500">({todo.length - shown.length} hidden)</span>}
+        </label>
+      </div>
+
       {isLoading ? (
         <p className="py-10 text-center text-neutral-500">Loading…</p>
       ) : (
         <div className="space-y-3">
-          {todo.map((order) => (
-            <OrderCard
-              key={order.id}
-              order={order}
-              boxes={boxes ?? []}
-              selected={selected.has(order.id)}
-              onToggleSelect={() => toggle(order.id)}
-              onUpdate={(patch) => update({ id: order.id, data: patch })}
-            />
-          ))}
+          {groups.map((g) => {
+            const ready = g.orders.filter(isReady);
+            const allSelected = ready.length > 0 && ready.every((o) => selected.has(o.id));
+            return (
+              <section key={g.key} aria-label={g.label || undefined} className={groupBy === "status" ? "space-y-3" : groupBy === "packing" ? "space-y-1.5 pt-1" : "space-y-3 pt-1"}>
+                {groupBy !== "status" && (
+                  <div className="sticky top-12 z-10 -mx-1 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-neutral-50/95 px-1 py-1.5 backdrop-blur md:top-0 dark:bg-neutral-950/95">
+                    <h2 className="text-base font-semibold">
+                      {g.label} <span className="font-normal text-neutral-500">· {g.orders.length} order{g.orders.length === 1 ? "" : "s"}{ready.length !== g.orders.length ? `, ${ready.length} ready` : ""}</span>
+                    </h2>
+                    {ready.length > 0 && (
+                      <Button
+                        size="sm"
+                        icon="check"
+                        onClick={() =>
+                          setSelected((prev) => {
+                            const next = new Set(prev);
+                            for (const o of ready) allSelected ? next.delete(o.id) : next.add(o.id);
+                            return next;
+                          })
+                        }
+                      >
+                        {allSelected ? "Unselect" : `Select ready (${ready.length})`}
+                      </Button>
+                    )}
+                  </div>
+                )}
+                {g.orders.map((order) => {
+                  const Row = groupBy === "packing" ? CompactOrder : OrderCard;
+                  return (
+                  <Row
+                    key={order.id}
+                    order={order}
+                    boxes={boxes ?? []}
+                    selected={selected.has(order.id)}
+                    onToggleSelect={() => toggle(order.id)}
+                    onUpdate={(patch) => update({ id: order.id, data: patch })}
+                  />
+                  );
+                })}
+              </section>
+            );
+          })}
+          {readyOnly && todo.length > 0 && shown.length === 0 && (
+            <p className="rounded-xl border border-dashed border-neutral-300 py-8 text-center text-neutral-500 dark:border-neutral-700">Nothing is ready to pack yet.</p>
+          )}
           {todo.length === 0 && (
             <p className="rounded-xl border border-dashed border-neutral-300 py-10 text-center text-neutral-500 dark:border-neutral-700">
               {open.length ? "Everything is packed and labelled." : "No open orders."}
@@ -279,6 +397,55 @@ const PILL: Record<OrderStatus, string> = {
   SHIPPED: "bg-neutral-200 text-neutral-800",
 };
 
+/** One line per order for batch packing: tick, who/where, what, and pack. "Details" opens the full card. */
+function CompactOrder({
+  order,
+  boxes,
+  selected,
+  onToggleSelect,
+  onUpdate,
+}: {
+  order: Order;
+  boxes: Box[];
+  selected: boolean;
+  onToggleSelect: () => void;
+  onUpdate: (data: Partial<Order>) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  if (open)
+    return (
+      <div>
+        <OrderCard order={order} boxes={boxes} selected={selected} onToggleSelect={onToggleSelect} onUpdate={onUpdate} />
+        <button type="button" onClick={() => setOpen(false)} className="mt-1 min-h-9 text-sm text-indigo-700 underline dark:text-indigo-400">
+          Back to compact
+        </button>
+      </div>
+    );
+  const items = order.parts.length ? order.parts.map((p) => `${p.quantity}× ${p.part?.name ?? "part"}`).join(", ") : order.itemsRaw.split("\n")[0];
+  const ready = isReady(order);
+  return (
+    <div className={`flex items-center gap-3 rounded-lg border px-3 py-2 ${selected ? "border-indigo-400 bg-indigo-50/60 dark:bg-indigo-950/30" : "border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900"}`}>
+      <input type="checkbox" checked={selected} onChange={onToggleSelect} aria-label={`Select order ${order.etsyOrderId}`} className="shrink-0" />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 text-sm font-semibold">
+          {order.buyerName}
+          {order.shipCountry && order.shipCountry.toUpperCase() !== "US" && (
+            <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-medium text-sky-800 dark:bg-sky-950 dark:text-sky-300">{order.shipCountry.toUpperCase()}</span>
+          )}
+          {!ready && !order.packed && <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${PILL[order.status]}`}>{STATUS_LABEL[order.status]}</span>}
+        </div>
+        <div className="truncate text-xs text-neutral-600 dark:text-neutral-400">{items}</div>
+        <button type="button" onClick={() => setOpen(true)} className="text-xs text-indigo-700 underline dark:text-indigo-400">
+          Details
+        </button>
+      </div>
+      <Button size="sm" variant={order.packed ? "success" : "secondary"} icon={order.packed ? "check" : "box"} aria-pressed={order.packed} onClick={() => onUpdate({ packed: !order.packed })} className="shrink-0">
+        {order.packed ? "Packed" : "Pack"}
+      </Button>
+    </div>
+  );
+}
+
 function OrderCard({
   order,
   boxes,
@@ -307,7 +474,14 @@ function OrderCard({
         <input type="checkbox" checked={selected} onChange={onToggleSelect} className="mt-0.5 shrink-0" aria-label={`Select order ${order.etsyOrderId}`} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-            <span className={`text-base font-semibold ${handled ? "text-neutral-600 dark:text-neutral-400" : ""}`}>{order.buyerName}</span>
+            <span className={`text-base font-semibold ${handled ? "text-neutral-600 dark:text-neutral-400" : ""}`}>
+              {order.buyerName}
+              {order.shipCountry && order.shipCountry.toUpperCase() !== "US" && (
+                <span className="ml-1.5 rounded bg-sky-100 px-1.5 py-0.5 align-middle text-[11px] font-medium text-sky-800 dark:bg-sky-950 dark:text-sky-300" title={`Ships to ${order.shipCountry}`}>
+                  {order.shipCountry.toUpperCase()}
+                </span>
+              )}
+            </span>
             {handled ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-neutral-200 px-2.5 py-0.5 text-xs font-semibold text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
                 <Icon name="check" className="h-3.5 w-3.5" />
