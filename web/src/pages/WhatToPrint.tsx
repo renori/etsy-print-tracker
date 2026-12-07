@@ -16,6 +16,7 @@ interface Row {
   recommended: number;
   suggest: number;
   printMinutes: number;
+  printAhead: boolean;
   status: "short" | "low" | "ok" | "overstocked";
 }
 interface Report {
@@ -44,13 +45,21 @@ export function WhatToPrint() {
   const saveCover = useMutation({ mutationFn: (coverDays: number) => api.put<Report>("/forecast/settings", { coverDays }), onSuccess: (d) => qc.setQueryData(["forecast"], d) });
   const [cover, setCover] = useState("");
   const [showAll, setShowAll] = useState(false);
+  const [showHidden, setShowHidden] = useState(false);
+  const setPrintAhead = useMutation({
+    mutationFn: ({ id, on }: { id: string; on: boolean }) => api.put(`/parts/${id}`, { printAhead: on }),
+    onSuccess: () => {
+      for (const k of ["forecast", "parts"]) qc.invalidateQueries({ queryKey: [k] });
+    },
+  });
   useEffect(() => {
     if (r) setCover(String(r.coverDays));
   }, [r?.coverDays]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (isLoading || !r) return <p className="py-16 text-center text-neutral-500">Working it out…</p>;
   const suggestions = r.rows.filter((x) => x.suggest > 0);
-  const rest = r.rows.filter((x) => x.suggest === 0);
+  const hidden = r.rows.filter((x) => !x.printAhead);
+  const rest = r.rows.filter((x) => x.suggest === 0 && x.printAhead);
 
   return (
     <div className="space-y-5">
@@ -94,7 +103,18 @@ export function WhatToPrint() {
                     {x.trend === "down" && ` · quieter lately (${per(x.rate7)}/day this week)`}
                   </div>
                 </div>
-                <span className="shrink-0 text-xs text-neutral-500 tabular-nums">{x.printMinutes ? fmtHours(x.suggest * x.printMinutes) : ""}</span>
+                <div className="flex shrink-0 flex-col items-end gap-0.5">
+                  <span className="text-xs text-neutral-500 tabular-nums">{x.printMinutes ? fmtHours(x.suggest * x.printMinutes) : ""}</span>
+                  <button
+                    type="button"
+                    onClick={() => setPrintAhead.mutate({ id: x.partId, on: false })}
+                    disabled={setPrintAhead.isPending}
+                    className="min-h-8 text-xs text-neutral-500 underline"
+                    aria-label={`Don't suggest ${x.name}`}
+                  >
+                    Don't suggest
+                  </button>
+                </div>
               </li>
             ))}
           </ol>
@@ -120,6 +140,28 @@ export function WhatToPrint() {
               ))}
             </ul>
           )}
+        </section>
+      )}
+
+      {hidden.length > 0 && (
+        <section className="rounded-xl border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+          <button type="button" onClick={() => setShowHidden(!showHidden)} aria-expanded={showHidden} className="flex min-h-9 w-full items-center justify-between text-left">
+            <h2 className="font-semibold">Not suggested · {hidden.length}</h2>
+            <span className="text-sm text-indigo-700 dark:text-indigo-400">{showHidden ? "Hide" : "Show"}</span>
+          </button>
+          {showHidden && (
+            <ul className="mt-1 divide-y divide-neutral-100 text-sm dark:divide-neutral-800">
+              {hidden.map((x) => (
+                <li key={x.partId} className="flex items-center justify-between gap-3 py-2">
+                  <span>{x.name}</span>
+                  <Button size="sm" onClick={() => setPrintAhead.mutate({ id: x.partId, on: true })} disabled={setPrintAhead.isPending}>
+                    Suggest again
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-1 text-xs text-neutral-500">Still printed for orders as usual; just never suggested ahead. Same switch as “Suggest printing ahead” in the Parts catalog.</p>
         </section>
       )}
 

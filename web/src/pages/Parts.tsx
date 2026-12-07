@@ -28,6 +28,7 @@ const fields: FieldConfig[] = [
   { key: "shipWeightOz", label: "Ship weight (oz, one unit bagged/wrapped; blank = filament weight)", type: "number" },
   { key: "onHand", label: "On hand", type: "number" },
   { key: "active", label: "Active", type: "boolean", defaultValue: true },
+  { key: "printAhead", label: "Suggest printing ahead (What to Print)", type: "boolean", defaultValue: true },
 ];
 
 export function Parts() {

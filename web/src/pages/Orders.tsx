@@ -721,12 +721,15 @@ function OrderCard({
                   )}
                 </>
               ) : (
-                !order.packed && (
+                !order.packed &&
+                (order.partsManual ? (
+                  <div className="mt-1 text-xs text-neutral-500">No parts needed (custom order)</div>
+                ) : (
                   <div className="mt-1.5 inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-amber-100 px-2.5 text-xs font-semibold text-amber-900 dark:bg-amber-950 dark:text-amber-200">
                     <Icon name="alert" className="h-3.5 w-3.5" />
-                    Not linked to stock: pick its parts below
+                    Not linked to stock: pick its parts below, or mark it as needing none
                   </div>
-                )
+                ))
               )}
               <div className="mt-1.5 text-xs text-neutral-500">
                 Ordered {fmtDate(order.orderedAt)} · ship by {fmtDate(order.etsyShipBy)}

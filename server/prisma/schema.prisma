@@ -32,6 +32,8 @@ model Part {
   shipWeightOz    Float?
   onHand          Int      @default(0)
   active          Boolean  @default(true)
+  /// Include in What to Print suggestions (false = still sold/printed for orders, just never suggested ahead).
+  printAhead      Boolean  @default(true)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 

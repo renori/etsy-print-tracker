@@ -116,8 +116,9 @@ export async function forecastReport() {
       };
       const rate7 = recentRate(7);
       const rate30 = recentRate(30);
-      const recommended =
-        rate < MIN_RATE ? (soldRecently ? 1 : 0) : Math.ceil(rate * cover + Z * Math.sqrt(variance) * Math.sqrt(cover));
+      const recommended = !r.part.printAhead
+        ? 0 // left out of suggestions by choice
+        : rate < MIN_RATE ? (soldRecently ? 1 : 0) : Math.ceil(rate * cover + Z * Math.sqrt(variance) * Math.sqrt(cover));
       // Spare = what's on the shelf (or printing) beyond what open orders need.
       const spare = r.onHand + r.printingNow - r.needed;
       const daysOfCover = rate > 0 ? Math.max(0, spare) / rate : null;
@@ -137,8 +138,9 @@ export async function forecastReport() {
         daysOfCover: daysOfCover == null ? null : Math.round(daysOfCover * 10) / 10,
         recommended,
         /** Print this many to get back to a comfortable spare (0 = fine as is). */
-        suggest: Math.max(0, recommended - spare),
+        suggest: r.part.printAhead ? Math.max(0, recommended - spare) : 0, // open orders' needs are in the print queue either way
         printMinutes: r.part.printMinutes,
+        printAhead: r.part.printAhead,
         unitCost: cost,
         status:
           spare < 0

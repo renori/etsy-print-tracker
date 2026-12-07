@@ -24,6 +24,7 @@ const create = z.object({
   margin: z.number().nullable().optional(),
   packageType: z.string().nullable().optional(),
   shipWeightOz: z.number().positive().nullable().optional(),
+  printAhead: z.boolean().optional(),
   onHand: z.number().int().default(0),
   active: z.boolean().default(true),
 });

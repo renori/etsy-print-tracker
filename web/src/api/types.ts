@@ -22,6 +22,8 @@ export interface Part {
   shipWeightOz?: number | null;
   onHand: number;
   active: boolean;
+  /** Include in What to Print suggestions. */
+  printAhead?: boolean;
 }
 
 export interface StockRow {

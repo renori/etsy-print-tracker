@@ -132,10 +132,15 @@ export function OrderPartsEditor({ order }: { order: Order }) {
             <Button size="sm" icon="edit" onClick={start}>
               {order.parts.length ? "Edit parts" : "Pick parts"}
             </Button>
-            {!order.parts.length && (
-              <Link to="/listing-map" className="text-xs text-neutral-500 underline">
-                or map the listing
-              </Link>
+            {!order.parts.length && !order.partsManual && (
+              <>
+                <Button size="sm" onClick={() => onUpdate({ parts: [] })} disabled={update.isPending}>
+                  No parts needed
+                </Button>
+                <Link to="/listing-map" className="text-xs text-neutral-500 underline">
+                  or map the listing
+                </Link>
+              </>
             )}
             {order.partsManual && !order.replacementId && (
               <>
