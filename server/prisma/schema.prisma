@@ -96,6 +96,8 @@ model ScheduleSettings {
   postOfficeDays    String  @default("Mon, Wed, Fri")
   postOfficeTime    String  @default("12:00")
   shipWithinDays    Int     @default(3)
+  /// Most items to put in one drop-off (shipment planner).
+  shipmentCap       Int     @default(20)
 }
 
 /// One row per plate — the live print queue / schedule

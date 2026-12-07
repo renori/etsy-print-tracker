@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { boxesApi, ordersApi, usePackOrders, useShipOrders } from "../api/resources";
 import type { Box, Order, OrderStatus } from "../api/types";
@@ -81,8 +81,15 @@ function PackageTag({ order }: { order: Order }) {
   );
 }
 
-type GroupBy = "status" | "box" | "destination" | "packing";
-const GROUP_LABELS: Record<GroupBy, string> = { status: "Status", box: "Box size", destination: "Destination", packing: "Packing" };
+type GroupBy = "status" | "shipment" | "box" | "destination" | "packing";
+const GROUP_LABELS: Record<GroupBy, string> = { status: "Status", shipment: "Shipment", box: "Box size", destination: "Destination", packing: "Packing" };
+
+interface ShipmentPlan {
+  settings: { days: number[]; time: string; cap: number };
+  shipments: { date: string; label: string; items: number; cap: number; ready: number; packed: number; late: number; orders: { id: string; late: boolean; items: number }[] }[];
+  later: { id: string; items: number }[];
+}
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const GROUP_KEY = "orders.groupBy";
 const READY_KEY = "orders.readyOnly";
 const readPref = <T,>(key: string, fallback: T): T => {
@@ -121,9 +128,28 @@ function packageOrder(orders: Order[]): Order[] {
   );
 }
 
-function groupOrders(all: Order[], by: GroupBy): { key: string; label: string; orders: Order[] }[] {
+function groupOrders(all: Order[], by: GroupBy, plan?: ShipmentPlan): { key: string; label: string; orders: Order[]; shipment?: ShipmentPlan["shipments"][number] }[] {
   const orders = packageOrder(all);
   if (by === "status") return [{ key: "all", label: "", orders }];
+  if (by === "shipment") {
+    if (!plan) return [{ key: "all", label: "", orders }];
+    const where = new Map<string, number>();
+    plan.shipments.forEach((s, i) => s.orders.forEach((o) => where.set(o.id, i)));
+    const groups = plan.shipments.map((s, i) => ({ key: String(i).padStart(2, "0"), label: s.label, orders: [] as Order[], shipment: s }));
+    const later: Order[] = [];
+    const elsewhere: Order[] = [];
+    for (const o of orders) {
+      const i = where.get(o.id);
+      if (i != null) groups[i].orders.push(o);
+      else if (plan.later.some((l) => l.id === o.id)) later.push(o);
+      else elsewhere.push(o); // digital or not planned
+    }
+    return [
+      ...groups.filter((g) => g.orders.length),
+      ...(later.length ? [{ key: "98", label: "Later (no room in the next drop-offs)", orders: later }] : []),
+      ...(elsewhere.length ? [{ key: "99", label: "Not shipping (digital)", orders: elsewhere }] : []),
+    ];
+  }
   const byId = new Map(orders.map((o) => [o.etsyOrderId, o]));
   const map = new Map<string, { key: string; label: string; orders: Order[] }>();
   for (const o0 of orders) {
@@ -179,7 +205,13 @@ export function Orders() {
     mutationFn: (ids: string[]) => api.post<{ main: string; box: string | null }>("/orders/consolidate", { ids }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["orders"] }),
   });
-  const groups = groupOrders(shown, groupBy);
+  const { data: plan } = useQuery({ queryKey: ["orders", "shipments"], queryFn: () => api.get<ShipmentPlan>("/shipments"), refetchInterval: 60_000 });
+  const groups = groupOrders(shown, groupBy, plan);
+  const saveShipSettings = useMutation({
+    mutationFn: (b: { days?: number[]; cap?: number }) => api.put<ShipmentPlan>("/shipments/settings", b),
+    onSuccess: (d) => qc.setQueryData(["orders", "shipments"], d),
+  });
+  const next = plan?.shipments.find((s) => s.items > 0);
   const selectedOrders = open.filter((o) => selected.has(o.id));
   const estNet = open.reduce((a, o) => (o.saleEstimate?.net != null ? { sum: a.sum + o.saleEstimate.net, count: a.count + 1 } : a), { sum: 0, count: 0 });
   const summary = useMemo(() => summarize(selectedOrders, boxes ?? []), [selectedOrders, boxes]);
@@ -200,7 +232,7 @@ export function Orders() {
         title="Active Orders"
         subtitle={`${todo.length} to handle · ${unpacked.length} to pack${handled.length ? ` · ${handled.length} ready to drop off` : ""}${
           estNet.count ? ` · ≈ ${fmtMoney(estNet.sum)} est. net${estNet.count < open.length ? ` (${estNet.count} of ${open.length} orders)` : ""}` : ""
-        }`}
+        }${next ? ` · next drop-off ${next.label}: ${next.items} item${next.items === 1 ? "" : "s"}` : ""}`}
         actions={
           <>
             {selected.size > 0 && (
@@ -266,7 +298,7 @@ export function Orders() {
       )}
 
       <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div role="radiogroup" aria-label="Group orders by" className="inline-flex rounded-lg border border-neutral-200 bg-white p-0.5 dark:border-neutral-800 dark:bg-neutral-900">
+        <div role="radiogroup" aria-label="Group orders by" className="inline-flex max-w-full overflow-x-auto rounded-lg border border-neutral-200 bg-white p-0.5 dark:border-neutral-800 dark:bg-neutral-900">
           {(Object.keys(GROUP_LABELS) as GroupBy[]).map((g) => (
             <button
               key={g}
@@ -277,7 +309,7 @@ export function Orders() {
                 setGroupBy(g);
                 writePref(GROUP_KEY, g);
               }}
-              className={`min-h-9 rounded-md px-3 text-sm ${groupBy === g ? "bg-indigo-600 font-medium text-white" : "text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"}`}
+              className={`min-h-9 shrink-0 rounded-md px-3 text-sm whitespace-nowrap ${groupBy === g ? "bg-indigo-600 font-medium text-white" : "text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"}`}
             >
               {GROUP_LABELS[g]}
             </button>
@@ -297,6 +329,46 @@ export function Orders() {
         </label>
       </div>
 
+      {groupBy === "shipment" && plan && (
+        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-neutral-200 bg-white p-3 text-sm dark:border-neutral-800 dark:bg-neutral-900">
+          <span className="text-neutral-600 dark:text-neutral-400">Drop-off days</span>
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Drop-off days">
+            {DAY_NAMES.map((d, i) => {
+              const on = plan.settings.days.includes(i);
+              return (
+                <button
+                  key={d}
+                  type="button"
+                  aria-pressed={on}
+                  disabled={saveShipSettings.isPending || (on && plan.settings.days.length === 1)}
+                  onClick={() => saveShipSettings.mutate({ days: on ? plan.settings.days.filter((x) => x !== i) : [...plan.settings.days, i] })}
+                  className={`min-h-9 min-w-11 rounded-lg border px-2 ${on ? "border-indigo-600 bg-indigo-600 font-medium text-white" : "border-neutral-300 text-neutral-700 dark:border-neutral-700 dark:text-neutral-300"}`}
+                >
+                  {d}
+                </button>
+              );
+            })}
+          </div>
+          <label className="inline-flex items-center gap-2">
+            <span className="text-neutral-600 dark:text-neutral-400">Max items each</span>
+            <input
+              type="number"
+              min="1"
+              inputMode="numeric"
+              defaultValue={plan.settings.cap}
+              key={plan.settings.cap}
+              onBlur={(e) => {
+                const n = Math.round(Number(e.target.value));
+                if (n >= 1 && n !== plan.settings.cap) saveShipSettings.mutate({ cap: n });
+              }}
+              onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+              className={`${inputClass} !w-20`}
+            />
+          </label>
+          <span className="text-xs text-neutral-500">Drop-off time {plan.settings.time} (Schedule &amp; Blackouts). Most urgent ship-by dates go first.</span>
+        </div>
+      )}
+
       {isLoading ? (
         <p className="py-10 text-center text-neutral-500">Loading…</p>
       ) : (
@@ -305,11 +377,23 @@ export function Orders() {
             const ready = g.orders.filter(isReady);
             const allSelected = ready.length > 0 && ready.every((o) => selected.has(o.id));
             return (
-              <section key={g.key} aria-label={g.label || undefined} className={groupBy === "status" ? "space-y-3" : groupBy === "packing" ? "space-y-1.5 pt-1" : "space-y-3 pt-1"}>
+              <section key={g.key} aria-label={g.label || undefined} className={groupBy === "status" ? "space-y-3" : groupBy === "packing" || groupBy === "shipment" ? "space-y-1.5 pt-1" : "space-y-3 pt-1"}>
                 {groupBy !== "status" && (
                   <div className="sticky top-12 z-10 -mx-1 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-neutral-50/95 px-1 py-1.5 backdrop-blur md:top-0 dark:bg-neutral-950/95">
                     <h2 className="text-base font-semibold">
-                      {g.label} <span className="font-normal text-neutral-500">· {g.orders.length} order{g.orders.length === 1 ? "" : "s"}{ready.length !== g.orders.length ? `, ${ready.length} ready` : ""}</span>
+                      {g.label}{" "}
+                      {g.shipment ? (
+                        <span className="font-normal text-neutral-500">
+                          ·{" "}
+                          <span className={g.shipment.items > g.shipment.cap ? "font-semibold text-red-700 dark:text-red-400" : ""}>
+                            {g.shipment.items}/{g.shipment.cap} items
+                          </span>
+                          {` · ${g.orders.length} order${g.orders.length === 1 ? "" : "s"}, ${g.shipment.packed} packed`}
+                          {g.shipment.late > 0 && <span className="font-semibold text-red-700 dark:text-red-400"> · {g.shipment.late} past ship-by</span>}
+                        </span>
+                      ) : (
+                        <span className="font-normal text-neutral-500">· {g.orders.length} order{g.orders.length === 1 ? "" : "s"}{ready.length !== g.orders.length ? `, ${ready.length} ready` : ""}</span>
+                      )}
                     </h2>
                     {ready.length > 0 && (
                       <Button
@@ -329,7 +413,7 @@ export function Orders() {
                   </div>
                 )}
                 {g.orders.map((order) => {
-                  const Row = groupBy === "packing" ? CompactOrder : OrderCard;
+                  const Row = groupBy === "packing" || groupBy === "shipment" ? CompactOrder : OrderCard;
                   return (
                   <Row
                     key={order.id}

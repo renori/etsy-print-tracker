@@ -1,0 +1,1 @@
+ALTER TABLE "ScheduleSettings" ADD COLUMN "shipmentCap" INTEGER NOT NULL DEFAULT 20;
