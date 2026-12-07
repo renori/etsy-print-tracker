@@ -212,6 +212,10 @@ export function Orders() {
     onSuccess: (d) => qc.setQueryData(["orders", "shipments"], d),
   });
   const next = plan?.shipments.find((s) => s.items > 0);
+  const markLabels = useMutation({
+    mutationFn: (ids: string[]) => api.post<{ changed: number }>("/orders/label", { ids, labelBought: true }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["orders"] }),
+  });
   const selectedOrders = open.filter((o) => selected.has(o.id));
   const estNet = open.reduce((a, o) => (o.saleEstimate?.net != null ? { sum: a.sum + o.saleEstimate.net, count: a.count + 1 } : a), { sum: 0, count: 0 });
   const summary = useMemo(() => summarize(selectedOrders, boxes ?? []), [selectedOrders, boxes]);
@@ -260,7 +264,12 @@ export function Orders() {
           toPack={selectedOrders.filter((o) => !o.packed).length}
           toUnpack={selectedOrders.filter((o) => o.packed).length}
           toShip={selectedOrders.filter((o) => o.packed).length}
-          busy={packing || shipping}
+          toLabel={selectedOrders.filter((o) => !o.labelBought).length}
+          onLabel={() => {
+            const ids = selectedOrders.filter((o) => !o.labelBought).map((o) => o.id);
+            markLabels.mutate(ids);
+          }}
+          busy={packing || shipping || markLabels.isPending}
           onShip={async () => {
             const ids = selectedOrders.filter((o) => o.packed).map((o) => o.id);
             const notPacked = selectedOrders.length - ids.length;
@@ -487,9 +496,11 @@ function BoxSummary({
   toPack,
   toUnpack,
   toShip,
+  toLabel,
   busy,
   onPack,
   onShip,
+  onLabel,
 }: {
   count: number;
   lines: BoxLine[];
@@ -497,9 +508,11 @@ function BoxSummary({
   toPack: number;
   toUnpack: number;
   toShip: number;
+  toLabel: number;
   busy: boolean;
   onPack: (packed: boolean) => void;
   onShip: () => void;
+  onLabel: () => void;
 }) {
   return (
     <section
@@ -541,6 +554,11 @@ function BoxSummary({
         {toPack > 0 && (
           <Button variant="primary" icon="check" disabled={busy} onClick={() => onPack(true)} className="flex-1 sm:flex-none">
             {busy ? "Packing…" : `Mark ${toPack} packed`}
+          </Button>
+        )}
+        {toLabel > 0 && (
+          <Button icon="receipt" disabled={busy} onClick={onLabel} className="flex-1 sm:flex-none">
+            Mark {toLabel} label{toLabel === 1 ? "" : "s"} bought
           </Button>
         )}
         {toShip > 0 && (
@@ -603,6 +621,7 @@ function CompactOrder({
             <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-medium text-sky-800 dark:bg-sky-950 dark:text-sky-300">{order.shipCountry.toUpperCase()}</span>
           )}
           {!ready && !order.packed && <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${PILL[order.status]}`}>{STATUS_LABEL[order.status]}</span>}
+          {order.packed && !order.labelBought && <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-semibold text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200">Needs label</span>}
         </div>
         <div className="truncate text-xs text-neutral-600 dark:text-neutral-400">{items}</div>
         <div>
@@ -661,7 +680,11 @@ function OrderCard({
                 Handled
               </span>
             ) : (
-              <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${PILL[order.status]}`}>{STATUS_LABEL[order.status]}</span>
+              order.packed ? (
+                <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-semibold text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200">Packed · needs label</span>
+              ) : (
+                <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${PILL[order.status]}`}>{STATUS_LABEL[order.status]}</span>
+              )
             )}
           </div>
           <div className="flex flex-wrap items-center gap-x-2 text-xs text-neutral-500">

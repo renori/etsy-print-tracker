@@ -5,7 +5,7 @@ import { loadMappings, parseLines, relinkOpenOrders, resolveLines, type OrderLin
 import { applyFinancials, markDigitalOrders, refreshLabelEstimates, refsFromStoredLines, type SaleRefs } from "../lib/financials.js";
 import { rebuildQueue } from "../scheduler/queue.js";
 import { ORDER_STATUS } from "../lib/constants.js";
-import { moveStock } from "../lib/stock.js";
+import { moveStock, syncPackageLabels } from "../lib/stock.js";
 import { refreshElectricitySoon } from "../lib/electricity.js";
 import { shipLinkedReplacementsSoon } from "../lib/replacements.js";
 
@@ -315,6 +315,7 @@ export async function syncOpenOrders() {
   }
   if (lastChangedListAt == null) lastChangedListAt = startedAt; // from the next sync on, ask only for changes
   if (result.linesBackfilled) result.relinked = await relinkOpenOrders();
+  result.labelsFound += await syncPackageLabels(); // ride-along orders share their main order's label
   if (result.labelsFound || result.relinked || result.autoCompleted || result.canceled) await rebuildQueue();
   return result;
 }

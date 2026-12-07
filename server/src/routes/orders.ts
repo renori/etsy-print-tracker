@@ -127,6 +127,14 @@ export default async function orderRoutes(app: FastifyInstance) {
         },
       });
 
+      // A label bought (or un-ticked) for one order in a package goes for the whole package.
+      if (labelBought !== undefined && labelBought !== existing.labelBought && (existing.shipWith || (await tx.order.count({ where: { shipWith: existing.etsyOrderId } })))) {
+        const mainId = existing.shipWith ?? existing.etsyOrderId;
+        await tx.order.updateMany({
+          where: { id: { not: id }, status: { not: ORDER_STATUS.SHIPPED }, OR: [{ shipWith: mainId }, { etsyOrderId: mainId }] },
+          data: { labelBought, labelBoughtAt: labelBought ? new Date() : null },
+        });
+      }
       if (packed !== undefined && packed !== existing.packed) {
         await moveStock(tx, id, packed ? -1 : 1);
         // Orders in the same package are packed (or un-packed) together.
@@ -196,6 +204,18 @@ export default async function orderRoutes(app: FastifyInstance) {
     await refreshLabelEstimates();
     await rebuildQueue();
     return { ok: true };
+  });
+
+  /** Mark labels bought (or not) for several orders at once, e.g. after buying a batch on Pirate Ship. */
+  app.post("/orders/label", async (req) => {
+    const { ids: picked, labelBought } = z.object({ ids: z.array(z.string()).min(1).max(500), labelBought: z.boolean().default(true) }).parse(req.body);
+    const ids = await withPackageMates(picked);
+    const { count } = await db.order.updateMany({
+      where: { id: { in: ids }, labelBought: !labelBought, status: { not: ORDER_STATUS.SHIPPED } },
+      data: { labelBought, labelBoughtAt: labelBought ? new Date() : null },
+    });
+    await rebuildQueue();
+    return { changed: count };
   });
 
   /** Pack (or un-pack) several orders at once; orders already in that state are skipped. */
