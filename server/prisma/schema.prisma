@@ -362,3 +362,35 @@ model ForecastSettings {
   /// How many days of normal sales the recommended stock level should cover.
   coverDays Int @default(7)
 }
+
+/// Automatic processing-time switching on one Etsy processing profile (singleton).
+model ProcessingSettings {
+  id         Int     @id @default(1)
+  enabled    Boolean @default(false)
+  /// false = suggest (you tap Apply); true = apply on the next sync.
+  automatic  Boolean @default(false)
+  /// Etsy readiness_state_id of the profile to adjust.
+  profileId  String?
+  normalMin  Int     @default(1)
+  normalMax  Int     @default(3)
+  busyMin    Int     @default(4)
+  busyMax    Int     @default(6)
+  /// Switch to busy when the next drop-offs are at least this % full; back to normal at or below normalAt %.
+  busyAt     Int     @default(90)
+  normalAt   Int     @default(60)
+  /// How many upcoming drop-offs to look at.
+  lookahead  Int     @default(2)
+}
+
+/// Every processing-time change the tracker made (or tried to).
+model ProcessingChange {
+  id        String   @id @default(cuid())
+  at        DateTime @default(now())
+  profileId String
+  fromLabel String?
+  toLabel   String
+  reason    String
+  automatic Boolean
+  ok        Boolean
+  error     String?
+}

@@ -17,6 +17,7 @@ import { TaxExport } from "./pages/TaxExport";
 import { Electricity } from "./pages/Electricity";
 import { Backups } from "./pages/Backups";
 import { WhatToPrint } from "./pages/WhatToPrint";
+import { ProcessingTime } from "./pages/ProcessingTime";
 import { Ledger } from "./pages/Ledger";
 import { EtsyConnection } from "./pages/EtsyConnection";
 import { ImportSheet } from "./pages/ImportSheet";
@@ -44,6 +45,7 @@ export default function App() {
         <Route path="electricity" element={<Electricity />} />
         <Route path="backups" element={<Backups />} />
         <Route path="what-to-print" element={<WhatToPrint />} />
+        <Route path="processing-time" element={<ProcessingTime />} />
         <Route path="ledger" element={<Ledger />} />
         <Route path="etsy" element={<EtsyConnection />} />
         <Route path="import" element={<ImportSheet />} />

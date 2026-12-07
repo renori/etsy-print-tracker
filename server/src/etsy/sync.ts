@@ -7,6 +7,7 @@ import { rebuildQueue } from "../scheduler/queue.js";
 import { ORDER_STATUS } from "../lib/constants.js";
 import { moveStock, syncPackageLabels } from "../lib/stock.js";
 import { refreshElectricitySoon } from "../lib/electricity.js";
+import { autoAdjustProcessing } from "../lib/processing.js";
 import { shipLinkedReplacementsSoon } from "../lib/replacements.js";
 
 // NOTE: field names below follow Etsy's Open API v3 ("Receipts" / "Ledger
@@ -530,6 +531,7 @@ async function runSync() {
   const shipInfoFilled = await backfillShipInfo();
   const labelsEstimated = await refreshLabelEstimates();
   await shipLinkedReplacementsSoon(); // a linked replacement ships with its Etsy order
+  await autoAdjustProcessing(); // automatic processing-time switching, if turned on
   await refreshElectricitySoon(); // orders completed on Etsy count toward this month's electricity
   return { receipts, openOrders, shippedOnEtsy, digital: digital + digitalAfter, ledger, financials: { ...financials, labelsEstimated, shipInfoFilled } };
 }

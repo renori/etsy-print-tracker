@@ -162,3 +162,18 @@ export async function etsyGet<T>(path: string, params: Record<string, string | n
   if (!res.ok) throw new EtsyError(`Etsy API ${path} failed: ${res.status} ${await res.text()}`);
   return res.json() as Promise<T>;
 }
+
+/** PUT (form-encoded, as Etsy's write endpoints expect) to an Etsy endpoint. */
+export async function etsyPut<T>(path: string, body: Record<string, string | number>): Promise<T> {
+  const token = await validAccessToken();
+  const res = await etsyFetch(`${API_BASE}${path}`, {
+    method: "PUT",
+    headers: { "x-api-key": apiKeyHeader(), Authorization: `Bearer ${token}`, "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(Object.entries(body).map(([k, v]) => [k, String(v)])).toString(),
+  });
+  if (res.status === 401 || res.status === 403)
+    throw new EtsyError("Etsy didn't allow this change. Reconnect Etsy (Etsy Connection page) and approve the new permission to change processing times.");
+  if (res.status === 409) throw new EtsyError("Another processing profile in your shop already has exactly these days. Pick different busy/normal days, or merge the profiles on Etsy.");
+  if (!res.ok) throw new EtsyError(`Etsy API ${path} failed: ${res.status} ${await res.text()}`);
+  return res.json() as Promise<T>;
+}

@@ -9,6 +9,7 @@ import { ExportQuote } from "../components/ExportQuote";
 import { OrderPartsEditor } from "../components/OrderPartsEditor";
 import { SaleEstimate } from "../components/SaleEstimate";
 import { useConfirm } from "../components/ConfirmDialog";
+import { ProcessingSuggestion, type ProcessingReport } from "./ProcessingTime";
 
 const STATUS_LABEL: Record<OrderStatus, string> = {
   NEEDS_PRINTING: "Needs printing",
@@ -212,6 +213,7 @@ export function Orders() {
     onSuccess: (d) => qc.setQueryData(["orders", "shipments"], d),
   });
   const next = plan?.shipments.find((s) => s.items > 0);
+  const { data: processing } = useQuery({ queryKey: ["processing"], queryFn: () => api.get<ProcessingReport>("/processing"), refetchInterval: 5 * 60_000 });
   const markLabels = useMutation({
     mutationFn: (ids: string[]) => api.post<{ changed: number }>("/orders/label", { ids, labelBought: true }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["orders"] }),
@@ -287,6 +289,7 @@ export function Orders() {
         />
       )}
 
+      {processing && <ProcessingSuggestion r={processing} compact />}
       {combineSuggestions.length > 0 && (
         <section aria-label="Ship together" className="mb-4 rounded-xl border border-violet-200 bg-violet-50 p-3.5 dark:border-violet-900 dark:bg-violet-950/40">
           <h2 className="text-sm font-semibold text-violet-900 dark:text-violet-200">Ship together?</h2>
