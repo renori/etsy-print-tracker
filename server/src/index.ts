@@ -33,7 +33,7 @@ import { shipLinkedReplacementsSoon } from "./lib/replacements.js";
 import summaryRoutes from "./routes/summary.js";
 import { startEtsySyncJob } from "./etsy/sync.js";
 import { repairUtcMidnightDates } from "./lib/dates.js";
-import { markDigitalOrders, refreshLabelEstimates } from "./lib/financials.js";
+import { applyRefunds, markDigitalOrders, refreshLabelEstimates } from "./lib/financials.js";
 
 /** Which build is running: stamped into the image by the GitHub workflow. */
 const VERSION = {
@@ -111,6 +111,8 @@ const digital = await markDigitalOrders();
 if (digital) app.log.info(`Marked ${digital} digital-download order(s): no shipping label`);
 await shipLinkedReplacementsSoon();
 await refreshElectricitySoon();
+const refunds = await applyRefunds();
+if (refunds) app.log.info(`Applied Etsy refunds to ${refunds} order(s)`);
 const reestimated = await refreshLabelEstimates();
 if (reestimated) app.log.info(`Updated ${reestimated} label cost estimate(s)`);
 

@@ -209,7 +209,7 @@ export interface Summary {
       miles: number;
       mileageDeduction: number;
       /** Whole-business view: earnings − labels − deductible expenses − mileage; capital purchases (line 13) shown apart. */
-      business: { earnings: number; labels: number; expenses: number; capital: number; mileage: number; beforeCapital: number; profit: number };
+      business: { earnings: number; refunds: number; labels: number; expenses: number; capital: number; mileage: number; beforeCapital: number; profit: number };
     };
   };
   recentShipped: { id: string; etsyOrderId: string; buyerName: string; shippedAt: string; net: number | null; items: string }[];

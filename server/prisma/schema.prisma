@@ -189,6 +189,8 @@ model Order {
   salesTax        Float?
   etsyFees        Float?
   etsyEarnings    Float?
+  /// Refunded to the buyer on Etsy after the sale (gross, before Etsy hands back fees and tax).
+  refunded        Float?
   labelCost       Float?
   /// Where labelCost came from: "etsy" (ledger match), "batch" (paired within a batch of labels
   /// bought together), "estimate" (typical cost for the box size), "manual" (typed in), "digital" (download, $0), null (imported).

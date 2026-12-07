@@ -49,12 +49,14 @@ export function profit(o: { etsyEarnings: number | null; labelCost: number | nul
 export async function applyFinancials(orderId: string, refs: SaleRefs): Promise<boolean> {
   const order = await db.order.findUniqueOrThrow({ where: { id: orderId } });
 
-  const byReceipt = await db.etsyLedgerEntry.findMany({ where: { referenceId: refs.receiptId } });
+  const byReceipt = await db.etsyLedgerEntry.findMany({ where: { referenceId: refs.receiptId }, orderBy: { createdAt: "asc" } });
+  // The sale's own entries (not later refunds) say when the sale happened.
+  const saleEntries = byReceipt.filter((e) => !e.ledgerType.endsWith("_refund"));
   let payments = refs.paymentIds.length ? await db.etsyLedgerEntry.findMany({ where: { referenceId: { in: refs.paymentIds } } }) : [];
 
   // No payment id from Etsy? The PAYMENT_GROSS for this sale posts in the same minute as the receipt's own entries.
-  if (!payments.some((e) => e.ledgerType === "PAYMENT_GROSS") && byReceipt.length) {
-    const t = byReceipt[0].createdAt;
+  if (!payments.some((e) => e.ledgerType === "PAYMENT_GROSS") && saleEntries.length) {
+    const t = saleEntries[0].createdAt;
     const gross = (await db.etsyLedgerEntry.findMany({ where: { ledgerType: "PAYMENT_GROSS", createdAt: { gte: new Date(t.getTime() - 180_000), lte: new Date(t.getTime() + 180_000) } } }))
       .filter((e) => refs.grandTotal == null || Math.abs(e.amount - refs.grandTotal) < 0.01);
     if (gross.length === 1 && gross[0].referenceId) {
@@ -63,7 +65,7 @@ export async function applyFinancials(orderId: string, refs: SaleRefs): Promise<
   }
   const grossEntry = payments.find((e) => e.ledgerType === "PAYMENT_GROSS");
   if (!grossEntry && !byReceipt.length) return false;
-  const saleTime = grossEntry?.createdAt ?? byReceipt[0].createdAt;
+  const saleTime = grossEntry?.createdAt ?? (saleEntries[0] ?? byReceipt[0]).createdAt;
 
   const transactions = refs.transactionIds.length
     ? await db.etsyLedgerEntry.findMany({ where: { referenceId: { in: refs.transactionIds }, ledgerType: { startsWith: "transaction" } } })
@@ -74,13 +76,26 @@ export async function applyFinancials(orderId: string, refs: SaleRefs): Promise<
       )
     : [];
 
-  const all = [...new Map([...byReceipt, ...payments, ...transactions, ...renewals].map((e) => [e.etsyEntryId, e])).values()];
+  // Refunds: the buyer refund (REFUND_GROSS) carries its own adjustment id, so it's found by
+  // time, next to this order's own refund entries (tax / shipping-fee / transaction-fee refunds,
+  // which do reference the receipt or its transactions). Etsy's processing-fee refund shares the
+  // REFUND_GROSS's id.
+  const own = [...byReceipt, ...transactions];
+  const refundGross = await refundsFor(own);
+  const refundFees = refundGross.length
+    ? await db.etsyLedgerEntry.findMany({ where: { ledgerType: "REFUND_PROCESSING_FEE", referenceId: { in: refundGross.map((e) => e.referenceId!).filter(Boolean) } } })
+    : [];
+
+  const all = [...new Map([...byReceipt, ...payments, ...transactions, ...renewals, ...refundFees].map((e) => [e.etsyEntryId, e])).values()];
   const gross = grossEntry?.amount ?? order.orderTotal ?? 0;
-  const tax = -all.filter((e) => e.ledgerType === "sales_tax").reduce((s, e) => s + e.amount, 0);
+  const refunded = round(-refundGross.reduce((s2, e) => s2 + e.amount, 0));
+  // Sales tax Etsy collected, less any it handed back on a refund (it was never yours either way).
+  const tax = -all.filter((e) => e.ledgerType === "sales_tax" || e.ledgerType === "sales_tax_refund").reduce((s2, e) => s2 + e.amount, 0);
+  // Every other fee and credit, net of fees Etsy refunded.
   const fees = -all
-    .filter((e) => !["PAYMENT_GROSS", "sales_tax", "shipping_labels"].includes(e.ledgerType) && !e.ledgerType.startsWith("DISBURSE"))
-    .reduce((s, e) => s + e.amount, 0);
-  const earnings = round(gross - tax - fees);
+    .filter((e) => !["PAYMENT_GROSS", "REFUND_GROSS", "sales_tax", "sales_tax_refund", "shipping_labels"].includes(e.ledgerType) && !e.ledgerType.startsWith("DISBURSE"))
+    .reduce((s2, e) => s2 + e.amount, 0);
+  const earnings = round(gross - refunded - tax - fees);
 
   const label = await labelFor(order, refs);
   const labelCost = label?.cost ?? order.labelCost;
@@ -93,6 +108,7 @@ export async function applyFinancials(orderId: string, refs: SaleRefs): Promise<
     salesTax: round(tax),
     etsyFees: round(fees),
     etsyEarnings: earnings,
+    refunded: refunded || null,
     labelCost,
     labelCostSource,
     labelCostNote,
@@ -323,4 +339,81 @@ export async function markDigitalOrders(): Promise<number> {
     n++;
   }
   return n;
+}
+
+// ---------- refunds ----------
+
+const REFUND_WINDOW = 3 * 60_000;
+/** Ledger refund entries that reference a receipt or a transaction (all of them except the buyer refund itself). */
+const isOrderRefundEntry = (t: string) => t.endsWith("_refund") && !t.startsWith("shipping_label");
+
+/** The buyer refunds (REFUND_GROSS) posted alongside an order's own refund entries. */
+async function refundsFor(entries: { ledgerType: string; createdAt: Date }[]) {
+  const marks = entries.filter((e) => isOrderRefundEntry(e.ledgerType));
+  if (!marks.length) return [];
+  const found = new Map<string, Awaited<ReturnType<typeof db.etsyLedgerEntry.findMany>>[number]>();
+  for (const m of marks) {
+    const near = await db.etsyLedgerEntry.findMany({
+      where: { ledgerType: "REFUND_GROSS", createdAt: { gte: new Date(m.createdAt.getTime() - REFUND_WINDOW), lte: new Date(m.createdAt.getTime() + REFUND_WINDOW) } },
+    });
+    for (const r of near) found.set(r.etsyEntryId, r);
+  }
+  return [...found.values()];
+}
+
+/**
+ * Orders with refund entries in the ledger whose stored numbers don't reflect
+ * them yet get their money worked out again (local only, no Etsy calls).
+ * Runs after each ledger sync and at startup. Returns how many changed.
+ */
+export async function applyRefunds(): Promise<number> {
+  const refundEntries = await db.etsyLedgerEntry.findMany({ where: { ledgerType: { endsWith: "_refund" } }, select: { ledgerType: true, referenceId: true } });
+  const receiptIds = new Set<string>();
+  const txIds = new Set<string>();
+  for (const e of refundEntries) {
+    if (!e.referenceId || !isOrderRefundEntry(e.ledgerType)) continue;
+    (e.ledgerType.startsWith("transaction") ? txIds : receiptIds).add(e.referenceId);
+  }
+  if (!receiptIds.size && !txIds.size) return 0;
+  const candidates = await db.order.findMany({
+    where: { etsyEarnings: { not: null }, OR: [{ etsyOrderId: { in: [...receiptIds] } }, ...(txIds.size ? [{ etsyLines: { not: null } }, { etsyRefs: { not: null } }] : [])] },
+  });
+  let changed = 0;
+  for (const o of candidates) {
+    const refs = storedRefs(o);
+    if (!receiptIds.has(o.etsyOrderId) && !refs.transactionIds.some((t) => txIds.has(t))) continue;
+    const before = o.refunded ?? 0;
+    await applyFinancials(o.id, refs);
+    const after = (await db.order.findUnique({ where: { id: o.id }, select: { refunded: true } }))?.refunded ?? 0;
+    if (Math.abs(after - before) > 0.004) changed++;
+  }
+  return changed;
+}
+
+/** Refs saved from Etsy (etsyRefs) if any, else built from the stored line items. */
+function storedRefs(o: { etsyOrderId: string; etsyLines: string | null; etsyRefs: string | null; orderTotal: number | null }): SaleRefs {
+  try {
+    const r = o.etsyRefs ? (JSON.parse(o.etsyRefs) as SaleRefs) : null;
+    if (r && Array.isArray(r.transactionIds)) return r;
+  } catch {
+    /* fall through */
+  }
+  return refsFromStoredLines(o);
+}
+
+/**
+ * Buyer refunds in a date range that couldn't be tied to an order (e.g. a
+ * postage refund with no tax or fee refund next to it). They still reduce income.
+ */
+export async function unmatchedRefunds(from: Date, to: Date) {
+  const gross = await db.etsyLedgerEntry.findMany({ where: { ledgerType: "REFUND_GROSS", createdAt: { gte: from, lt: to } } });
+  const out: { at: Date; amount: number }[] = [];
+  for (const g of gross) {
+    const near = await db.etsyLedgerEntry.findMany({
+      where: { ledgerType: { endsWith: "_refund" }, createdAt: { gte: new Date(g.createdAt.getTime() - REFUND_WINDOW), lte: new Date(g.createdAt.getTime() + REFUND_WINDOW) } },
+      select: { ledgerType: true },
+    });
+    if (!near.some((e) => isOrderRefundEntry(e.ledgerType))) out.push({ at: g.createdAt, amount: round(-g.amount) });
+  }
+  return out;
 }

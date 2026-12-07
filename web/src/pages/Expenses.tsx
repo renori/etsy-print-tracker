@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useConfirm } from "../components/ConfirmDialog";
 import { ResourceTablePage } from "../components/ResourceTablePage";
 import { expensesApi } from "../api/resources";
 import { api } from "../api/client";
@@ -68,6 +69,45 @@ function buildFields(rows: Expense[]): FieldConfig[] {
   ];
 }
 
+/** Refunds typed in by hand that now come from Etsy's ledger: offer to delete them so they aren't counted twice. */
+function DuplicateRefunds() {
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const { data } = useQuery({
+    queryKey: ["expenses", "duplicate-refunds"],
+    queryFn: () => api.get<{ expense: Expense; order: string; refundedOnEtsy: number }[]>("/expenses/duplicate-refunds"),
+  });
+  const del = useMutation({ mutationFn: (id: string) => api.del(`/expenses/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ["expenses"] }) });
+  if (!data?.length) return null;
+  return (
+    <section role="alert" className="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
+      <h2 className="font-semibold">Refunds counted twice</h2>
+      <p className="mt-0.5">
+        These refunds now come from Etsy automatically (they're taken off the order's earnings), so the expense you typed in counts them a second time. Delete
+        them unless they're something else.
+      </p>
+      <ul className="mt-2 space-y-1.5">
+        {data.map((d) => (
+          <li key={d.expense.id} className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {fmtDate(d.expense.date)} · {d.expense.item} · {fmtMoney(d.expense.cost)}
+              <span className="text-amber-800 dark:text-amber-300"> · Etsy shows {fmtMoney(d.refundedOnEtsy)} refunded on #{d.order}</span>
+            </span>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={del.isPending}
+              onClick={async () => (await confirm({ message: `Delete "${d.expense.item}" (${fmtMoney(d.expense.cost)})?`, confirmLabel: "Delete", danger: true })) && del.mutate(d.expense.id)}
+            >
+              Delete
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function Expenses() {
   const { data: rows } = expensesApi.useList();
   const fields = useMemo(() => buildFields(rows ?? []), [rows]);
@@ -80,6 +120,7 @@ export function Expenses() {
 
   return (
     <div>
+      <DuplicateRefunds />
       <ExpenseMonth rows={rows ?? []} />
       <ResourceTablePage
         title="Expenses"

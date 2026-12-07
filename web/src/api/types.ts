@@ -133,6 +133,8 @@ export interface Order {
   salesTax?: number | null;
   etsyFees?: number | null;
   etsyEarnings?: number | null;
+  /** Refunded to the buyer on Etsy after the sale. */
+  refunded?: number | null;
   labelCost?: number | null;
   /** "etsy" | "batch" | "estimate" | "quote" | "manual" | "digital" | null (imported) */
   labelCostSource?: string | null;

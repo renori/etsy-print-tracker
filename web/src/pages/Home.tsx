@@ -145,7 +145,7 @@ function BusinessProfit({ b, year }: { b: Summary["money"]["yearToDate"]["busine
         )}
       </div>
       <dl className="mt-3 space-y-1 text-sm">
-        {line("Etsy earnings (after Etsy fees and sales tax)", b.earnings, "")}
+        {line(`Etsy earnings (after Etsy fees, sales tax${b.refunds ? ` and ${fmtMoney(b.refunds)} refunded to buyers` : ""})`, b.earnings, "")}
         {line("Shipping labels on orders", b.labels)}
         {line("Expenses (deductible)", b.expenses)}
         {b.capital > 0 && line("Capital purchases: equipment and software (Sch. C line 13)", b.capital)}

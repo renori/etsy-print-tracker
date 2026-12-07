@@ -65,6 +65,24 @@ export default async function expenseRoutes(app: FastifyInstance) {
     return Object.fromEntries(totals);
   });
 
+  /**
+   * Refund expenses typed in by hand for an Etsy order whose refund now comes
+   * from the Etsy ledger automatically: keeping both counts the refund twice.
+   */
+  app.get("/expenses/duplicate-refunds", async () => {
+    const candidates = await db.expense.findMany({
+      where: { OR: [{ category: { contains: "efund" } }, { scheduleCLine: { startsWith: "Line 2" } }, { item: { contains: "efund" } }] },
+      orderBy: { date: "desc" },
+    });
+    const out = [];
+    for (const e of candidates) {
+      const ids = [...`${e.item} ${e.invoiceRef ?? ""} ${e.notes ?? ""}`.matchAll(/\b(\d{9,11})\b/g)].map((m) => m[1]);
+      const orders = ids.length ? await db.order.findMany({ where: { etsyOrderId: { in: ids }, refunded: { gt: 0 } }, select: { etsyOrderId: true, refunded: true } }) : [];
+      if (orders.length) out.push({ expense: e, order: orders[0].etsyOrderId, refundedOnEtsy: orders[0].refunded });
+    }
+    return out;
+  });
+
   app.get("/expenses/ai-status", async () => ({ enabled: aiEnabled() }));
 
   app.post(

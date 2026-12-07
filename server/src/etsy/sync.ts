@@ -2,7 +2,7 @@ import cron from "node-cron";
 import { db } from "../lib/db.js";
 import { etsyBudgetOk, etsyGet, etsyUsage, isEtsyConnected } from "./client.js";
 import { loadMappings, parseLines, relinkOpenOrders, resolveLines, type OrderLine } from "../lib/orderLines.js";
-import { applyFinancials, markDigitalOrders, refreshLabelEstimates, refsFromStoredLines, type SaleRefs } from "../lib/financials.js";
+import { applyFinancials, applyRefunds, markDigitalOrders, refreshLabelEstimates, refsFromStoredLines, type SaleRefs } from "../lib/financials.js";
 import { rebuildQueue } from "../scheduler/queue.js";
 import { ORDER_STATUS } from "../lib/constants.js";
 import { moveStock, syncPackageLabels } from "../lib/stock.js";
@@ -526,6 +526,7 @@ async function runSync() {
   const digital = await markDigitalOrders();
   const ledger = await syncLedger();
   const financials = await syncFinancials();
+  const refundsApplied = await applyRefunds(); // refunds issued after an order's numbers were worked out
   const digitalAfter = await markDigitalOrders(); // older orders whose lines the financials pass just refreshed
   if (digital + digitalAfter) await rebuildQueue();
   const shipInfoFilled = await backfillShipInfo();
@@ -533,7 +534,7 @@ async function runSync() {
   await shipLinkedReplacementsSoon(); // a linked replacement ships with its Etsy order
   await autoAdjustProcessing(); // automatic processing-time switching, if turned on
   await refreshElectricitySoon(); // orders completed on Etsy count toward this month's electricity
-  return { receipts, openOrders, shippedOnEtsy, digital: digital + digitalAfter, ledger, financials: { ...financials, labelsEstimated, shipInfoFilled } };
+  return { receipts, openOrders, shippedOnEtsy, digital: digital + digitalAfter, ledger, financials: { ...financials, labelsEstimated, shipInfoFilled, refundsApplied } };
 }
 
 export function startEtsySyncJob() {

@@ -5,6 +5,7 @@ import { boxForOrder, normBoxName } from "../lib/boxes.js";
 import { printedStockReport } from "../scheduler/queue.js";
 import { isEtsyConnected } from "../etsy/client.js";
 import { unmappedSales } from "../lib/orderLines.js";
+import { unmatchedRefunds } from "../lib/financials.js";
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
@@ -27,18 +28,21 @@ const isCapital = (e: { scheduleCLine: string | null }) => /depreciation|section
  * expenses already, and they include your own labor.
  */
 function businessProfit(
-  orders: { etsyEarnings: number | null; labelCost: number | null }[],
+  orders: { etsyEarnings: number | null; labelCost: number | null; refunded?: number | null }[],
   expenses: { cost: number; deductible: boolean; scheduleCLine: string | null }[],
   mileageDeduction: number,
+  shopRefunds = 0,
 ) {
-  const earnings = orders.reduce((s, o) => s + (o.etsyEarnings ?? 0), 0);
+  // Order earnings are already net of their refunds; refunds not tied to an order come off here.
+  const earnings = orders.reduce((s, o) => s + (o.etsyEarnings ?? 0), 0) - shopRefunds;
+  const refunds = orders.reduce((s, o) => s + (o.refunded ?? 0), 0) + shopRefunds;
   const labels = orders.reduce((s, o) => s + (o.etsyEarnings != null ? (o.labelCost ?? 0) : 0), 0);
   const deductible = expenses.filter((e) => e.deductible);
   const capital = deductible.filter(isCapital).reduce((s, e) => s + e.cost, 0);
   const otherExpenses = deductible.filter((e) => !isCapital(e)).reduce((s, e) => s + e.cost, 0);
   const beforeCapital = earnings - labels - otherExpenses - mileageDeduction;
   const r = (n: number) => Math.round(n * 100) / 100;
-  return { earnings: r(earnings), labels: r(labels), expenses: r(otherExpenses), capital: r(capital), mileage: r(mileageDeduction), beforeCapital: r(beforeCapital), profit: r(beforeCapital - capital) };
+  return { earnings: r(earnings), refunds: r(refunds), labels: r(labels), expenses: r(otherExpenses), capital: r(capital), mileage: r(mileageDeduction), beforeCapital: r(beforeCapital), profit: r(beforeCapital - capital) };
 }
 
 /** Everything the home dashboard shows, in one request. */
@@ -151,6 +155,7 @@ export default async function summaryRoutes(app: FastifyInstance) {
             shipped.filter((o) => inRange(o.shippedAt, yearStart)),
             expenses.filter((e) => inRange(e.date, yearStart)),
             trips.reduce((s, t) => s + t.miles * t.ratePerMile, 0),
+            (await unmatchedRefunds(yearStart, nextMonthStart)).reduce((s, x) => s + x.amount, 0),
           ),
         },
       },

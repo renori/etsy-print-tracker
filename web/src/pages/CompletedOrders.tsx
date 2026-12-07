@@ -157,6 +157,7 @@ export function CompletedOrders() {
                   </span>
                   <span className="font-semibold tabular-nums">{fmtMoney(o.netProfit)}</span>
                 </div>
+                {(o.refunded ?? 0) > 0 && <div className="text-xs font-medium text-red-700 dark:text-red-400">Refunded {fmtMoney(o.refunded)} to the buyer</div>}
                 <div className="text-xs text-neutral-500">
                   <EtsyOrderLink id={o.etsyOrderId} /> · shipped {fmtDate(o.shippedAt)} · {pct(o.margin)} margin
                 </div>
@@ -190,7 +191,7 @@ export function CompletedOrders() {
             <table className="w-full text-left text-sm">
               <thead className="bg-neutral-50 dark:bg-neutral-900">
                 <tr>
-                  {["Order", "Buyer", "Shipped", "Gross", "Tax", "Fees", "Ship paid", "Label", "Production", "Net profit", "Margin"].map((h) => (
+                  {["Order", "Buyer", "Shipped", "Gross", "Refunded", "Tax", "Fees", "Ship paid", "Label", "Production", "Net profit", "Margin"].map((h) => (
                     <th key={h} className="px-3 py-2.5 font-medium text-neutral-600 dark:text-neutral-400">
                       {h}
                     </th>
@@ -209,6 +210,7 @@ export function CompletedOrders() {
                     </td>
                     <td className="px-3 py-2 whitespace-nowrap">{fmtDate(o.shippedAt)}</td>
                     <td className="px-3 py-2 tabular-nums">{fmtMoney(o.etsyGross)}</td>
+                    <td className={`px-3 py-2 tabular-nums ${(o.refunded ?? 0) > 0 ? "text-red-700 dark:text-red-400" : "text-neutral-400"}`}>{(o.refunded ?? 0) > 0 ? `−${fmtMoney(o.refunded)}` : "—"}</td>
                     <td className="px-3 py-2 tabular-nums">{fmtMoney(o.salesTax)}</td>
                     <td className="px-3 py-2 tabular-nums">{fmtMoney(o.etsyFees)}</td>
                     <td className="px-3 py-2 tabular-nums text-neutral-500">{o.shippingPaid != null ? fmtMoney(o.shippingPaid) : "—"}</td>

@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import ExcelJS from "exceljs";
 import { db } from "../lib/db.js";
+import { unmatchedRefunds } from "../lib/financials.js";
 
 /**
  * Tax-time exports for one tax year: an Excel workbook (Summary, Expenses,
@@ -36,11 +37,12 @@ async function yearData(year: number) {
     byLine.set(k, { total: g.total + e.cost, count: g.count + 1 });
   }
 
-  const months = MONTHS.map((name) => ({ name, orders: 0, gross: 0, tax: 0, fees: 0, labelExact: 0, labelEstimated: 0, earnings: 0 }));
+  const months = MONTHS.map((name) => ({ name, orders: 0, gross: 0, refunds: 0, tax: 0, fees: 0, labelExact: 0, labelEstimated: 0, earnings: 0 }));
   for (const o of orders) {
     const m = months[o.orderedAt.getMonth()];
     m.orders++;
     m.gross += o.etsyGross ?? 0;
+    m.refunds += o.refunded ?? 0;
     m.tax += o.salesTax ?? 0;
     m.fees += o.etsyFees ?? 0;
     m.earnings += o.etsyEarnings ?? 0;
@@ -48,6 +50,12 @@ async function yearData(year: number) {
       if (isExactLabel(o.labelCostSource)) m.labelExact += o.labelCost;
       else m.labelEstimated += o.labelCost;
     }
+  }
+  // Refunds Etsy recorded that couldn't be tied to an order still reduce the month's income.
+  for (const u of await unmatchedRefunds(start, end)) {
+    const m = months[u.at.getMonth()];
+    m.refunds += u.amount;
+    m.earnings -= u.amount;
   }
   const sum = <K extends keyof (typeof months)[number]>(k: K) => round(months.reduce((s, m) => s + (m[k] as number), 0));
 
@@ -64,6 +72,7 @@ async function yearData(year: number) {
     sales: {
       orders: orders.length,
       gross: sum("gross"),
+      refunds: sum("refunds"),
       tax: sum("tax"),
       fees: sum("fees"),
       earnings: sum("earnings"),
@@ -147,11 +156,12 @@ async function workbook(d: YearData): Promise<Buffer> {
   section("Etsy sales (orders placed this year)");
   line("Orders", null, d.sales.orders);
   line("Gross sales (what buyers paid, incl. shipping and tax)", d.sales.gross);
+  line("Refunds to buyers (Schedule C line 2, returns & allowances)", d.sales.refunds);
   line("Sales tax (collected and paid over by Etsy)", d.sales.tax);
   line("Etsy fees (transaction, processing, ads, listing)", d.sales.fees);
   line("Shipping labels on orders: exact", d.sales.labelExact);
   if (d.sales.labelEstimated) line("Shipping labels on orders: estimated, check against Pirate Ship / Etsy", d.sales.labelEstimated);
-  line("Etsy earnings after fees and tax", d.sales.earnings, undefined, { bold: true });
+  line("Etsy earnings after fees, tax and refunds", d.sales.earnings, undefined, { bold: true });
   s.addRow(["Etsy fees and order labels aren't in the Expenses tab, so they aren't counted twice."]).font = { italic: true, color: { argb: "FF666666" } };
 
   section("Deductible expenses by Schedule C line");
@@ -211,16 +221,18 @@ async function workbook(d: YearData): Promise<Buffer> {
     { header: "Month", key: "name", width: 10 },
     { header: "Orders", key: "orders", width: 9 },
     { header: "Gross sales", key: "gross", width: 13, money: true },
+    { header: "Refunds", key: "refunds", width: 11, money: true },
     { header: "Sales tax", key: "tax", width: 12, money: true },
     { header: "Etsy fees", key: "fees", width: 12, money: true },
     { header: "Labels (exact)", key: "labelExact", width: 14, money: true },
     { header: "Labels (estimated)", key: "labelEstimated", width: 17, money: true },
     { header: "Earnings", key: "earnings", width: 12, money: true },
   ]);
-  for (const x of d.months) sm.addRow({ ...x, gross: round(x.gross), tax: round(x.tax), fees: round(x.fees), labelExact: round(x.labelExact), labelEstimated: round(x.labelEstimated), earnings: round(x.earnings) });
+  for (const x of d.months) sm.addRow({ ...x, gross: round(x.gross), refunds: round(x.refunds), tax: round(x.tax), fees: round(x.fees), labelExact: round(x.labelExact), labelEstimated: round(x.labelEstimated), earnings: round(x.earnings) });
   totalRow(sm, "Total", {
     orders: d.sales.orders,
     gross: d.sales.gross,
+    refunds: d.sales.refunds,
     tax: d.sales.tax,
     fees: d.sales.fees,
     labelExact: d.sales.labelExact,
