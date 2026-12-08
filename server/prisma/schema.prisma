@@ -214,6 +214,8 @@ model Order {
   etsyRefsAt      DateTime?
   /// Shipped in the same package as this other order (its Etsy order #): no box or label of its own.
   shipWith        String?
+  /// Etsy says the buyer hasn't paid yet: not printed, packed or planned until they do.
+  awaitingPayment Boolean     @default(false)
   /// Set to Ready by hand: stays Ready even if the stock count says otherwise (until packed).
   readyByHand     Boolean     @default(false)
   /// Parts were picked by hand on the order: Listing Map changes leave them alone.

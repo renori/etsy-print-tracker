@@ -247,9 +247,15 @@ export default async function orderRoutes(app: FastifyInstance) {
     return { shipped: count };
   });
 
+  /** Remove an order (e.g. one Etsy never completed). Stock already packed for it goes back on the shelf. */
   app.delete("/orders/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
-    await db.order.delete({ where: { id } });
+    await db.$transaction(async (tx) => {
+      const o = await tx.order.findUniqueOrThrow({ where: { id } });
+      if (o.packed && o.status !== ORDER_STATUS.SHIPPED) await moveStock(tx, id, 1);
+      await tx.order.updateMany({ where: { shipWith: o.etsyOrderId }, data: { shipWith: null } }); // its package mates ship on their own
+      await tx.order.delete({ where: { id } });
+    });
     await rebuildQueue();
     reply.code(204);
   });

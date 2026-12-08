@@ -129,7 +129,7 @@ export function planShipments(orders: PlanOrder[], opts: { days: number[]; time:
 export async function shipmentPlan(now = new Date()) {
   const settings = await db.scheduleSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} });
   const orders = await db.order.findMany({
-    where: { status: { not: "SHIPPED" }, digital: false },
+    where: { status: { not: "SHIPPED" }, digital: false, awaitingPayment: false },
     select: { id: true, etsyOrderId: true, buyerName: true, orderedAt: true, etsyShipBy: true, shipWith: true, packed: true, labelBought: true, status: true, etsyLines: true, parts: { select: { quantity: true } } },
   });
   const days = shipDays(settings.postOfficeDays);

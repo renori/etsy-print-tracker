@@ -12,7 +12,7 @@ import { addMinutes } from "./time.js";
 async function neededQuantities(): Promise<Map<string, number>> {
   const need = new Map<string, number>();
   const orders = await db.order.findMany({
-    where: { status: { not: ORDER_STATUS.SHIPPED }, packed: false },
+    where: { status: { not: ORDER_STATUS.SHIPPED }, packed: false, awaitingPayment: false },
     include: { parts: true },
   });
   for (const o of orders) for (const p of o.parts) need.set(p.partId, (need.get(p.partId) ?? 0) + p.quantity);
@@ -233,7 +233,7 @@ export async function stockAllocation(): Promise<Map<string, { covered: boolean;
   const pool = new Map(parts.map((p) => [p.id, p.onHand]));
   // Packed orders already have their parts in the box (not on the shelf), so they're left out.
   const orders = await db.order.findMany({
-    where: { packed: false, status: { in: OPEN_UNPACKED } },
+    where: { packed: false, awaitingPayment: false, status: { in: OPEN_UNPACKED } },
     include: { parts: true },
     orderBy: { orderedAt: "asc" },
   });

@@ -110,7 +110,7 @@ const writePref = (key: string, v: unknown) => {
 };
 
 /** Ready to pack: not packed yet, and its parts are on the shelf (or set Ready by hand). */
-const isReady = (o: Order) => !o.packed && (o.status === "READY_FROM_STOCK" || o.status === "READY_LABEL_BOUGHT");
+const isReady = (o: Order) => !o.packed && !o.awaitingPayment && (o.status === "READY_FROM_STOCK" || o.status === "READY_LABEL_BOUGHT");
 const destination = (o: Order) => {
   if (o.digital) return { key: "3", label: "Digital (nothing to ship)" };
   const c = (o.shipCountry || "US").toUpperCase();
@@ -246,7 +246,7 @@ export function Orders() {
                 Clear
               </Button>
             )}
-            <Button icon="check" onClick={() => setSelected(new Set(unpacked.map((o) => o.id)))} disabled={unpacked.length === 0}>
+            <Button icon="check" onClick={() => setSelected(new Set(unpacked.filter((o) => !o.awaitingPayment).map((o) => o.id)))} disabled={unpacked.length === 0}>
               Select all unpacked
             </Button>
             {open.some((o) => o.packed) && (
@@ -588,6 +588,33 @@ const PILL: Record<OrderStatus, string> = {
   SHIPPED: "bg-neutral-200 text-neutral-800",
 };
 
+/** "Remove order" for orders that shouldn't be here (e.g. a checkout Etsy never completed). */
+function RemoveOrder({ order }: { order: Order }) {
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const remove = useMutation({
+    mutationFn: () => api.del(`/orders/${order.id}`),
+    onSuccess: () => {
+      for (const k of ["orders", "queue", "parts", "boxes"]) qc.invalidateQueries({ queryKey: [k] });
+    },
+  });
+  if (order.status === "SHIPPED") return null;
+  return (
+    <button
+      type="button"
+      disabled={remove.isPending}
+      onClick={async (e) => {
+        e.preventDefault();
+        const msg = `Remove order #${order.etsyOrderId} from ${order.buyerName}?\n\nUse this for orders that don't exist on Etsy (e.g. a checkout that was never paid).${order.packed ? " Its packed parts and box go back on the shelf." : ""}`;
+        if (await confirm({ message: msg, confirmLabel: "Remove", danger: true })) remove.mutate();
+      }}
+      className="mt-1 min-h-8 text-xs text-neutral-500 underline hover:text-red-700"
+    >
+      Remove order
+    </button>
+  );
+}
+
 /** One line per order for batch packing: tick, who/where, what, and pack. "Details" opens the full card. */
 function CompactOrder({
   order,
@@ -624,6 +651,7 @@ function CompactOrder({
             <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-medium text-sky-800 dark:bg-sky-950 dark:text-sky-300">{order.shipCountry.toUpperCase()}</span>
           )}
           {!ready && !order.packed && <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${PILL[order.status]}`}>{STATUS_LABEL[order.status]}</span>}
+          {order.awaitingPayment && <span className="rounded-full bg-neutral-200 px-2 py-0.5 text-[11px] font-semibold text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">Awaiting payment</span>}
           {order.packed && !order.labelBought && <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-semibold text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200">Needs label</span>}
         </div>
         <div className="truncate text-xs text-neutral-600 dark:text-neutral-400">{items}</div>
@@ -735,6 +763,12 @@ function OrderCard({
                 Ordered {fmtDate(order.orderedAt)} · ship by {fmtDate(order.etsyShipBy)}
                 {order.labelBought && tracking && ` · ${tracking}`}
               </div>
+              {order.awaitingPayment && (
+                <div className="mt-1.5 rounded-md bg-neutral-100 px-2 py-1 text-xs text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+                  Awaiting payment on Etsy: not printed, packed or planned until the buyer pays. It's removed automatically if Etsy cancels it.
+                </div>
+              )}
+              <RemoveOrder order={order} />
             </>
           )}
         </div>

@@ -1,0 +1,1 @@
+ALTER TABLE "Order" ADD COLUMN "awaitingPayment" BOOLEAN NOT NULL DEFAULT false;

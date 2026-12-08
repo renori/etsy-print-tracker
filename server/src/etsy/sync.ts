@@ -44,6 +44,8 @@ interface EtsyReceipt {
   create_timestamp: number;
   expected_ship_date?: number;
   is_shipped: boolean;
+  /** False while the buyer's payment hasn't gone through (Etsy creates the receipt at checkout). */
+  is_paid?: boolean;
   /** Destination country, e.g. "US", "CA". */
   country_iso?: string | null;
   /** e.g. "Paid", "Completed", "Canceled", "Fully Refunded" (casing varies). */
@@ -127,11 +129,13 @@ export async function syncReceipts() {
   const { results } = await etsyGet<{ results: EtsyReceipt[] }>(`/shops/${shopId}/receipts`, {
     limit: 100,
     was_shipped: "false",
+    was_paid: "true", // unpaid checkouts aren't orders yet
   });
 
   const mappings = await loadMappings();
   for (const receipt of results) {
     const etsyOrderId = String(receipt.receipt_id);
+    if (receipt.is_paid === false || isCanceled(receipt)) continue;
     const existing = await db.order.findUnique({ where: { etsyOrderId } });
     if (existing) continue; // don't clobber manual status/packing progress on re-sync
 
@@ -287,6 +291,9 @@ export async function syncOpenOrders() {
       }
 
       const data: Record<string, unknown> = o.shipCountry == null ? shipInfo(receipt) : {};
+      // Imported before payment went through (or the payment was reversed): hold it until Etsy says paid.
+      const unpaid = receipt.is_paid === false;
+      if (unpaid !== o.awaitingPayment) data.awaitingPayment = unpaid;
       const info = labelInfo(receipt);
       if (info && !o.labelBought) {
         Object.assign(data, info);

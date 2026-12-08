@@ -152,6 +152,8 @@ export interface Order {
   shortage?: { partId: string; name: string; need: number; onHand: number; heldByOlder: number }[];
   /** Ships in the same package as this other order (its Etsy order #): no box or label of its own. */
   shipWith?: string | null;
+  /** Etsy says the buyer hasn't paid yet. */
+  awaitingPayment?: boolean;
   /** Set to Ready by hand: stays Ready regardless of the stock count. */
   readyByHand?: boolean;
   /** While open: what it should earn (sale − tax − estimated Etsy fees − label − production). */
