@@ -102,7 +102,7 @@ export async function applyFinancials(orderId: string, refs: SaleRefs): Promise<
   const labelCostSource = label?.source ?? order.labelCostSource;
   const labelCostNote = label ? (label.note ?? null) : order.labelCostNote;
 
-  const prod = await productionFor(orderId);
+  const prod = order.canceled ? { productionCost: 0, laborMinutes: 0 } : await productionFor(orderId);
   const data = {
     etsyGross: round(gross),
     salesTax: round(tax),
@@ -262,6 +262,7 @@ async function estimateFor(orderId: string, past?: PastLabel[], ctx?: QuoteCtx) 
  * A cost typed by hand ("manual") is never replaced.
  */
 async function labelFor(order: OrderRow, refs: SaleRefs): Promise<{ cost: number; source: string; note?: string } | null> {
+  if (order.canceled) return { cost: 0, source: "canceled", note: "order canceled" };
   if (order.labelCostSource === "manual") return null;
   if (order.labelCostSource == null && order.labelCost != null) return null; // imported from the sheet
   if (order.digital) return { cost: 0, source: "digital" }; // downloads have no label
@@ -301,7 +302,7 @@ async function labelFor(order: OrderRow, refs: SaleRefs): Promise<{ cost: number
  */
 export async function refreshLabelEstimates(): Promise<number> {
   const orders = await db.order.findMany({
-    where: { digital: false, OR: [{ labelCostSource: { in: ["estimate", "quote", "combined"] } }, { status: "SHIPPED", labelCost: null }, { shipWith: { not: null }, labelCostSource: { not: "manual" } }] },
+    where: { digital: false, canceled: false, OR: [{ labelCostSource: { in: ["estimate", "quote", "combined"] } }, { status: "SHIPPED", labelCost: null }, { shipWith: { not: null }, labelCostSource: { not: "manual" } }] },
     include: { parts: { include: { part: true } } },
   });
   if (!orders.length) return 0;

@@ -5,7 +5,7 @@ import { ORDER_STATUS, ORDER_STATUSES } from "../lib/constants.js";
 import { rebuildQueue, stockAllocation } from "../scheduler/queue.js";
 import { boxForOrder, volume } from "../lib/boxes.js";
 import { moveStock } from "../lib/stock.js";
-import { profit, refreshLabelEstimates } from "../lib/financials.js";
+import { productionFor, profit, refreshLabelEstimates } from "../lib/financials.js";
 import { quoteContext } from "../lib/exportRate.js";
 import { relinkOpenOrders } from "../lib/orderLines.js";
 import { estimateSale, saleEstimateContext } from "../lib/saleEstimate.js";
@@ -202,6 +202,39 @@ export default async function orderRoutes(app: FastifyInstance) {
     const mainId = o.shipWith ?? o.etsyOrderId;
     await db.order.updateMany({ where: { shipWith: mainId }, data: { shipWith: null } });
     await refreshLabelEstimates();
+    await rebuildQueue();
+    return { ok: true };
+  });
+
+  /**
+   * Mark a completed order canceled (or undo it). Canceled: no label or
+   * production cost, so its profit is what Etsy left after the refund.
+   * restock: its parts and box went back on the shelf.
+   */
+  app.post("/orders/:id/cancel", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { canceled, restock } = z.object({ canceled: z.boolean(), restock: z.boolean().default(false) }).parse(req.body);
+    const o = await db.order.findUniqueOrThrow({ where: { id } });
+    if (o.status !== ORDER_STATUS.SHIPPED) return reply.code(409).send({ error: "Only completed orders can be marked canceled; use Remove order for open ones." });
+    if (o.canceled === canceled) return { ok: true };
+    await db.$transaction(async (tx) => {
+      if (canceled && restock) await moveStock(tx, id, 1);
+      if (!canceled && o.canceledRestocked) await moveStock(tx, id, -1);
+      await tx.order.update({
+        where: { id },
+        data: canceled
+          ? { canceled: true, canceledRestocked: restock, labelCost: 0, labelCostSource: "canceled", labelCostNote: null, productionCost: 0, laborMinutes: 0 }
+          : { canceled: false, canceledRestocked: false, labelCost: null, labelCostSource: null, labelCostNote: null },
+      });
+    });
+    let after = await db.order.findUniqueOrThrow({ where: { id } });
+    if (!canceled) {
+      const prod = await productionFor(id);
+      after = await db.order.update({ where: { id }, data: prod });
+      await refreshLabelEstimates(); // un-canceled: back to its estimated / known label cost
+      after = await db.order.findUniqueOrThrow({ where: { id } });
+    }
+    await db.order.update({ where: { id }, data: profit(after) });
     await rebuildQueue();
     return { ok: true };
   });

@@ -214,6 +214,10 @@ model Order {
   etsyRefsAt      DateTime?
   /// Shipped in the same package as this other order (its Etsy order #): no box or label of its own.
   shipWith        String?
+  /// Canceled after being completed (e.g. refunded before it went out): no label or production cost.
+  canceled          Boolean   @default(false)
+  /// Its parts and box were put back on the shelf when it was marked canceled (undone on un-cancel).
+  canceledRestocked Boolean   @default(false)
   /// Etsy says the buyer hasn't paid yet: not printed, packed or planned until they do.
   awaitingPayment Boolean     @default(false)
   /// Set to Ready by hand: stays Ready even if the stock count says otherwise (until packed).

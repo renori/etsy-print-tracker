@@ -141,7 +141,7 @@ export async function electricityReport() {
   const ctx = await context();
   const { settings } = ctx;
   const orders = await db.order.findMany({
-    where: { status: "SHIPPED", digital: false },
+    where: { status: "SHIPPED", digital: false, canceled: false },
     select: { id: true, orderedAt: true, shippedAt: true, itemsRaw: true, etsyLines: true, parts: { select: { partId: true, quantity: true } } },
   });
 

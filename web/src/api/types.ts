@@ -152,6 +152,9 @@ export interface Order {
   shortage?: { partId: string; name: string; need: number; onHand: number; heldByOlder: number }[];
   /** Ships in the same package as this other order (its Etsy order #): no box or label of its own. */
   shipWith?: string | null;
+  /** Canceled after completion: no label or production cost. */
+  canceled?: boolean;
+  canceledRestocked?: boolean;
   /** Etsy says the buyer hasn't paid yet. */
   awaitingPayment?: boolean;
   /** Set to Ready by hand: stays Ready regardless of the stock count. */

@@ -1,0 +1,2 @@
+ALTER TABLE "Order" ADD COLUMN "canceled" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "Order" ADD COLUMN "canceledRestocked" BOOLEAN NOT NULL DEFAULT false;

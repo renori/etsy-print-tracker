@@ -1,5 +1,8 @@
 import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ordersApi, useEtsyStatus, useEtsySyncNow } from "../api/resources";
+import { api } from "../api/client";
+import { useConfirm } from "../components/ConfirmDialog";
 import type { Order } from "../api/types";
 import { fmtDate, fmtMoney } from "../lib/format";
 import { Button, EtsyOrderLink, PageHeader } from "../components/ui";
@@ -95,6 +98,55 @@ function LabelCost({ order }: { order: Order }) {
   );
 }
 
+const fullyRefunded = (o: Order) => (o.refunded ?? 0) > 0 && o.etsyGross != null && o.refunded! >= o.etsyGross - 0.01;
+
+/** "Canceled" badge + Undo, or a "Mark canceled" link (highlighted for full refunds). */
+function CancelControl({ order }: { order: Order }) {
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const set = useMutation({
+    mutationFn: (b: { canceled: boolean; restock?: boolean }) => api.post(`/orders/${order.id}/cancel`, b),
+    onSuccess: () => {
+      for (const k of ["orders", "parts", "boxes", "queue"]) qc.invalidateQueries({ queryKey: [k] });
+    },
+  });
+  if (order.canceled)
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs">
+        <span className="rounded-full bg-neutral-200 px-2 py-0.5 font-semibold text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">Canceled</span>
+        <button
+          type="button"
+          disabled={set.isPending}
+          onClick={async () =>
+            (await confirm({
+              message: `Undo the cancel on #${order.etsyOrderId}? Its label and production cost come back${order.canceledRestocked ? ", and the parts put back on the shelf come off again" : ""}.`,
+              confirmLabel: "Undo cancel",
+            })) && set.mutate({ canceled: false })
+          }
+          className="min-h-8 text-neutral-500 underline"
+        >
+          Undo
+        </button>
+      </span>
+    );
+  const full = fullyRefunded(order);
+  return (
+    <button
+      type="button"
+      disabled={set.isPending}
+      onClick={async () => {
+        if (!(await confirm({ message: `Mark #${order.etsyOrderId} (${order.buyerName}) canceled? It gets no label or production cost, so its profit is just what Etsy left after the refund.`, confirmLabel: "Mark canceled" })))
+          return;
+        const restock = await confirm({ message: "Did its parts (and box) go back on the shelf? OK adds them back to stock; Cancel leaves stock as it is.", confirmLabel: "Add back to stock" });
+        set.mutate({ canceled: true, restock });
+      }}
+      className={`min-h-8 text-xs underline ${full ? "font-semibold text-amber-800 dark:text-amber-300" : "text-neutral-500"}`}
+    >
+      {full ? "Fully refunded · canceled?" : "Mark canceled"}
+    </button>
+  );
+}
+
 export function CompletedOrders() {
   const { data, isLoading } = ordersApi.useList();
   const { data: etsy } = useEtsyStatus();
@@ -158,6 +210,7 @@ export function CompletedOrders() {
                   <span className="font-semibold tabular-nums">{fmtMoney(o.netProfit)}</span>
                 </div>
                 {(o.refunded ?? 0) > 0 && <div className="text-xs font-medium text-red-700 dark:text-red-400">Refunded {fmtMoney(o.refunded)} to the buyer</div>}
+                <CancelControl order={o} />
                 <div className="text-xs text-neutral-500">
                   <EtsyOrderLink id={o.etsyOrderId} /> · shipped {fmtDate(o.shippedAt)} · {pct(o.margin)} margin
                 </div>
@@ -203,6 +256,9 @@ export function CompletedOrders() {
                   <tr key={o.id} className="border-t border-neutral-100 dark:border-neutral-800">
                     <td className="px-3 py-2">
                       <EtsyOrderLink id={o.etsyOrderId} hash={false} />
+                      <div>
+                        <CancelControl order={o} />
+                      </div>
                     </td>
                     <td className="px-3 py-2 whitespace-nowrap">
                       {o.buyerName}
