@@ -267,6 +267,7 @@ export function Orders() {
           toUnpack={selectedOrders.filter((o) => o.packed).length}
           toShip={selectedOrders.filter((o) => o.packed).length}
           toLabel={selectedOrders.filter((o) => !o.labelBought).length}
+          selectedOrders={selectedOrders}
           onLabel={() => {
             const ids = selectedOrders.filter((o) => !o.labelBought).map((o) => o.id);
             markLabels.mutate(ids);
@@ -500,6 +501,7 @@ function BoxSummary({
   toUnpack,
   toShip,
   toLabel,
+  selectedOrders,
   busy,
   onPack,
   onShip,
@@ -512,6 +514,7 @@ function BoxSummary({
   toUnpack: number;
   toShip: number;
   toLabel: number;
+  selectedOrders: Order[];
   busy: boolean;
   onPack: (packed: boolean) => void;
   onShip: () => void;
@@ -559,6 +562,7 @@ function BoxSummary({
             {busy ? "Packing…" : `Mark ${toPack} packed`}
           </Button>
         )}
+        <CopyOrderNumbers orders={selectedOrders} />
         {toLabel > 0 && (
           <Button icon="receipt" disabled={busy} onClick={onLabel} className="flex-1 sm:flex-none">
             Mark {toLabel} label{toLabel === 1 ? "" : "s"} bought
@@ -587,6 +591,101 @@ const PILL: Record<OrderStatus, string> = {
   PACKED: "bg-indigo-100 text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200",
   SHIPPED: "bg-neutral-200 text-neutral-800",
 };
+
+type Sep = "comma" | "space" | "line";
+const SEPS: Record<Sep, { label: string; join: string }> = { comma: { label: "commas", join: ", " }, space: { label: "spaces", join: " " }, line: { label: "one per line", join: "\n" } };
+
+/** Copy text even on plain http (the NAS address), where navigator.clipboard isn't available. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall back below */
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  document.body.removeChild(ta);
+  return ok;
+}
+
+/**
+ * Etsy order numbers of the selected orders, ready to paste into Etsy's Orders
+ * search to buy their labels together. Orders riding along in a combined
+ * package are left out: the main order's label covers them.
+ */
+function CopyOrderNumbers({ orders }: { orders: Order[] }) {
+  const [sep, setSep] = useState<Sep>(() => readPref<Sep>("orders.copySep", "comma"));
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState<boolean | null>(null);
+  const etsy = orders.filter((o) => /^\d+$/.test(o.etsyOrderId));
+  const riders = etsy.filter((o) => o.shipWith && orders.some((m) => m.etsyOrderId === o.shipWith));
+  const ids = etsy.filter((o) => !riders.includes(o)).map((o) => o.etsyOrderId);
+  const text = ids.join(SEPS[sep].join);
+  if (!ids.length) return null;
+  return (
+    <div className="w-full sm:w-auto">
+      <Button
+        icon="receipt"
+        onClick={async () => {
+          setOpen(true);
+          setCopied(await copyText(text));
+        }}
+        className="w-full sm:w-auto"
+      >
+        Copy {ids.length} order #{ids.length === 1 ? "" : "s"}
+      </Button>
+      {open && (
+        <div className="mt-2 space-y-1.5 rounded-lg border border-indigo-200 bg-white p-2.5 text-sm dark:border-indigo-800 dark:bg-neutral-900">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-neutral-500">Separate with</span>
+            {(Object.keys(SEPS) as Sep[]).map((k) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={sep === k}
+                onClick={async () => {
+                  setSep(k);
+                  writePref("orders.copySep", k);
+                  setCopied(await copyText(ids.join(SEPS[k].join)));
+                }}
+                className={`min-h-8 rounded-md border px-2 text-xs ${sep === k ? "border-indigo-600 bg-indigo-600 text-white" : "border-neutral-300 dark:border-neutral-700"}`}
+              >
+                {SEPS[k].label}
+              </button>
+            ))}
+          </div>
+          <textarea
+            readOnly
+            value={text}
+            rows={sep === "line" ? Math.min(6, ids.length) : 2}
+            onFocus={(e) => e.currentTarget.select()}
+            aria-label="Order numbers"
+            className="w-full rounded-md border border-neutral-300 bg-neutral-50 p-2 font-mono text-xs dark:border-neutral-700 dark:bg-neutral-800"
+          />
+          <p className="text-xs text-neutral-500">
+            {copied ? "Copied. " : "Tap the box and copy it. "}
+            Paste into the search on Etsy's Orders page, select them all, and buy the labels together.
+            {riders.length > 0 && ` ${riders.length} order${riders.length === 1 ? " rides" : "s ride"} along in a combined package and ${riders.length === 1 ? "is" : "are"} left out (the main order's label covers ${riders.length === 1 ? "it" : "them"}).`}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** "Remove order" for orders that shouldn't be here (e.g. a checkout Etsy never completed). */
 function RemoveOrder({ order }: { order: Order }) {
