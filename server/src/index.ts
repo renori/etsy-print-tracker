@@ -27,6 +27,7 @@ import backupRoutes from "./routes/backups.js";
 import forecastRoutes from "./routes/forecast.js";
 import shipmentRoutes from "./routes/shipments.js";
 import processingRoutes from "./routes/processing.js";
+import pirateShipRoutes from "./routes/pirateShip.js";
 import { startBackupJob } from "./lib/backup.js";
 import { refreshElectricitySoon } from "./lib/electricity.js";
 import { shipLinkedReplacementsSoon } from "./lib/replacements.js";
@@ -86,6 +87,7 @@ await app.register(
     await api.register(forecastRoutes);
     await api.register(shipmentRoutes);
     await api.register(processingRoutes);
+    await api.register(pirateShipRoutes);
     await api.register(summaryRoutes);
   },
   { prefix: "/api" }
