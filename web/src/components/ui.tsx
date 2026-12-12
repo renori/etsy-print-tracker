@@ -141,20 +141,22 @@ export function Field({ label, hint, children, className = "" }: { label: ReactN
 }
 
 /** − value + with big tap targets; easier than a number keyboard for small counts. */
-export function Stepper({ value, onChange, min = 0, label }: { value: number; onChange: (v: number) => void; min?: number; label: string }) {
+export function Stepper({ value, onChange, min = 0, max = Infinity, label }: { value: number; onChange: (v: number) => void; min?: number; max?: number; label: string }) {
+  const clamp = (v: number) => Math.min(max, Math.max(min, v));
   return (
     <div className="inline-flex items-center gap-1" role="group" aria-label={label}>
-      <IconButton icon="minus" label={`Less ${label.toLowerCase()}`} variant="secondary" disabled={value <= min} onClick={() => onChange(Math.max(min, value - 1))} />
+      <IconButton icon="minus" label={`Less ${label.toLowerCase()}`} variant="secondary" disabled={value <= min} onClick={() => onChange(clamp(value - 1))} />
       <input
         type="number"
         inputMode="numeric"
         aria-label={label}
         value={value}
         min={min}
-        onChange={(e) => onChange(Math.max(min, Number(e.target.value) || 0))}
+        max={Number.isFinite(max) ? max : undefined}
+        onChange={(e) => onChange(clamp(Number(e.target.value) || 0))}
         className="h-11 w-16 rounded-lg border border-neutral-300 bg-white text-center text-base font-semibold tabular-nums dark:border-neutral-700 dark:bg-neutral-800"
       />
-      <IconButton icon="plus" label={`More ${label.toLowerCase()}`} variant="secondary" onClick={() => onChange(value + 1)} />
+      <IconButton icon="plus" label={`More ${label.toLowerCase()}`} variant="secondary" disabled={value >= max} onClick={() => onChange(clamp(value + 1))} />
     </div>
   );
 }

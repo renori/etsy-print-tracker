@@ -184,13 +184,13 @@ export interface LogPrintInput {
 /** "Log a Print" — you already started a plate by hand; record it as started and replan around it. */
 export async function logPrint(input: LogPrintInput) {
   const startedAt = input.startedAt ?? new Date();
-  let printMinutes = input.printMinutes;
-  if (printMinutes == null) {
-    const parts = await db.part.findMany({ where: { id: { in: input.parts.map((p) => p.partId) } } });
-    const byId = new Map(parts.map((p) => [p.id, p.printMinutes]));
-    printMinutes = input.parts.reduce((s, p) => s + (byId.get(p.partId) ?? 0) * p.quantity, 0);
-  }
-  const label = input.parts.map((p) => `${p.quantity}×`).join(" + ");
+  // The same part picked twice counts once, with the quantities added up.
+  const merged = new Map<string, number>();
+  for (const p of input.parts) merged.set(p.partId, (merged.get(p.partId) ?? 0) + p.quantity);
+  const partsIn = [...merged].map(([partId, quantity]) => ({ partId, quantity }));
+  const info = new Map((await db.part.findMany({ where: { id: { in: partsIn.map((p) => p.partId) } } })).map((p) => [p.id, p]));
+  const printMinutes = input.printMinutes ?? partsIn.reduce((s, p) => s + (info.get(p.partId)?.printMinutes ?? 0) * p.quantity, 0);
+  const label = partsIn.map((p) => `${p.quantity}× ${info.get(p.partId)?.name ?? "part"}`).join(" + ");
   await db.plateQueueEntry.create({
     data: {
       printerId: input.printerId ?? null,
@@ -202,8 +202,27 @@ export async function logPrint(input: LogPrintInput) {
       started: true,
       startedAt,
       manualEntry: true,
-      parts: { create: input.parts },
+      parts: { create: partsIn },
     },
+  });
+  return rebuildQueue();
+}
+
+/**
+ * A started plate that failed or was stopped. Whatever came off it usable
+ * (`kept`, often nothing) goes to stock; the plate is removed and the queue
+ * replans, so anything still needed gets scheduled again.
+ */
+export async function cancelPlate(entryId: string, kept: { partId: string; quantity: number }[] = []) {
+  const entry = await db.plateQueueEntry.findUniqueOrThrow({ where: { id: entryId }, include: { parts: true } });
+  const onPlate = new Map(entry.parts.map((p) => [p.partId, p.quantity]));
+  await db.$transaction(async (tx) => {
+    for (const k of kept) {
+      // Never more than was on the plate.
+      const n = Math.min(k.quantity, onPlate.get(k.partId) ?? 0);
+      if (n > 0) await tx.part.update({ where: { id: k.partId }, data: { onHand: { increment: n } } });
+    }
+    await tx.plateQueueEntry.delete({ where: { id: entryId } });
   });
   return rebuildQueue();
 }

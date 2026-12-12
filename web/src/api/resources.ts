@@ -79,6 +79,19 @@ export function useFinishPlate() {
   });
 }
 
+export function useCancelPlate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, kept }: { id: string; kept: { partId: string; quantity: number }[] }) => api.post<QueueEntry[]>(`/queue/${id}/cancel`, { kept }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["queue"] });
+      qc.invalidateQueries({ queryKey: ["parts"] });
+      qc.invalidateQueries({ queryKey: ["orders"] });
+      qc.invalidateQueries({ queryKey: ["summary"] });
+    },
+  });
+}
+
 export function useLogPrint() {
   const qc = useQueryClient();
   return useMutation({

@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { useFinishPlate, useLogPrint, useOrdersOpenCount, useQueue, useRebuildQueue, useStartPlate } from "../api/resources";
+import { useCancelPlate, useFinishPlate, useLogPrint, useOrdersOpenCount, useQueue, useRebuildQueue, useStartPlate } from "../api/resources";
 import { partsApi, printersApi } from "../api/resources";
 import type { QueueEntry } from "../api/types";
 import { fmtDateTime, fmtHours } from "../lib/format";
 import { Modal } from "../components/Modal";
-import { Button, Field, PageHeader, Stepper, inputClass } from "../components/ui";
+import { Button, Field, IconButton, PageHeader, Stepper, inputClass } from "../components/ui";
 
 type StartChange = { parts: { partId: string; quantity: number }[]; printMinutes: number };
 
@@ -91,8 +91,46 @@ function AdjustPlate({ entry, onStart, onCancel, busy }: { entry: QueueEntry; on
   );
 }
 
+/** A failed or stopped plate: count what came off usable (often nothing); the rest gets queued again. */
+function CancelPlate({ entry, onClose }: { entry: QueueEntry; onClose: () => void }) {
+  const { mutate: cancel, isPending, error } = useCancelPlate();
+  const [kept, setKept] = useState(entry.parts.map((p) => ({ partId: p.partId, quantity: 0, max: p.quantity, name: p.part?.name ?? "Part" })));
+  const keptTotal = kept.reduce((n, k) => n + k.quantity, 0);
+  return (
+    <div className="mt-3 space-y-2 rounded-lg border border-red-200 bg-white/70 p-3 dark:border-red-900 dark:bg-neutral-900/50">
+      <p className="text-sm font-medium">Cancel this print?</p>
+      <p className="text-xs text-neutral-600 dark:text-neutral-400">
+        Nothing goes to stock unless you count it below. Parts still needed for orders are put back in the queue.
+      </p>
+      {kept.map((k, i) => (
+        <div key={k.partId} className="flex flex-wrap items-center justify-between gap-2">
+          <span className="min-w-0 flex-1 text-sm">
+            {k.name} <span className="text-xs text-neutral-500">usable, of {k.max}</span>
+          </span>
+          <Stepper label={`Usable ${k.name}`} value={k.quantity} min={0} max={k.max} onChange={(v) => setKept(kept.map((x, j) => (j === i ? { ...x, quantity: v } : x)))} />
+        </div>
+      ))}
+      {error && <p className="text-sm text-red-700 dark:text-red-400">{(error as Error).message}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="danger"
+          icon="x"
+          disabled={isPending}
+          onClick={() => cancel({ id: entry.id, kept: kept.filter((k) => k.quantity > 0).map(({ partId, quantity }) => ({ partId, quantity })) })}
+        >
+          {isPending ? "Canceling…" : keptTotal ? `Cancel · keep ${keptTotal}` : "Cancel print · nothing kept"}
+        </Button>
+        <Button variant="ghost" onClick={onClose}>
+          Keep printing
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function PlateCard({ entry, onStart, onDone, busy }: { entry: QueueEntry; onStart: (change?: StartChange) => void; onDone: () => void; busy: boolean }) {
   const [adjusting, setAdjusting] = useState(false);
+  const [canceling, setCanceling] = useState(false);
   const now = Date.now();
   const finish = new Date(entry.plannedFinish).getTime();
   const start = new Date(entry.startedAt ?? entry.plannedStart).getTime();
@@ -132,9 +170,16 @@ function PlateCard({ entry, onStart, onDone, busy }: { entry: QueueEntry; onStar
             </div>
           )
         ) : (
-          <Button variant="success" icon="check" onClick={onDone} disabled={busy} className="w-full sm:w-auto">
-            {finished ? "Take off · Done" : "Done"}
-          </Button>
+          !canceling && (
+            <div className="flex w-full gap-2 sm:w-auto">
+              <Button icon="x" onClick={() => setCanceling(true)} disabled={busy} className="flex-1 sm:flex-none">
+                Failed / cancel
+              </Button>
+              <Button variant="success" icon="check" onClick={onDone} disabled={busy} className="flex-1 sm:flex-none">
+                {finished ? "Take off · Done" : "Done"}
+              </Button>
+            </div>
+          )
         )}
       </div>
       {!entry.started && adjusting && (
@@ -148,6 +193,7 @@ function PlateCard({ entry, onStart, onDone, busy }: { entry: QueueEntry; onStar
           }}
         />
       )}
+      {entry.started && canceling && <CancelPlate entry={entry} onClose={() => setCanceling(false)} />}
       {entry.started && (
         <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/10" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label="Print progress">
           <div className={`h-full rounded-full ${finished ? "bg-emerald-600" : "bg-amber-500"}`} style={{ width: `${pct}%` }} />
@@ -240,10 +286,11 @@ export function LogPrintModal({
 }) {
   const { mutate: logPrint, isPending } = useLogPrint();
   const active = printers.filter((p) => p.active);
-  const [partId, setPartId] = useState("");
-  const [qty, setQty] = useState(1);
+  const [rows, setRows] = useState<{ partId: string; quantity: number }[]>([{ partId: "", quantity: 1 }]);
   const [printerId, setPrinterId] = useState(active.length === 1 ? active[0].id : "");
   const [printMinutes, setPrintMinutes] = useState<string>("");
+  const chosen = rows.filter((r) => r.partId && r.quantity > 0);
+  const setRow = (i: number, patch: Partial<{ partId: string; quantity: number }>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
   return (
     <Modal title="Log a print" onClose={onClose}>
@@ -251,28 +298,46 @@ export function LogPrintModal({
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!partId) return;
-          logPrint(
-            { printerId: printerId || null, printMinutes: printMinutes ? Number(printMinutes) : undefined, parts: [{ partId, quantity: qty }] },
-            { onSuccess: onClose }
-          );
+          if (!chosen.length) return;
+          logPrint({ printerId: printerId || null, printMinutes: printMinutes ? Number(printMinutes) : undefined, parts: chosen }, { onSuccess: onClose });
         }}
       >
         <p className="text-sm text-neutral-600 dark:text-neutral-400">For a plate you already started without tapping Start. It's logged as started now.</p>
-        <Field label="Part">
-          <select className={inputClass} value={partId} onChange={(e) => setPartId(e.target.value)} required>
-            <option value="">Choose a part…</option>
-            {parts.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <div>
-          <span className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-300">How many on the plate</span>
-          <Stepper value={qty} min={1} onChange={setQty} label="Quantity" />
-        </div>
+        <fieldset className="space-y-3">
+          <legend className="mb-1 text-sm font-medium text-neutral-700 dark:text-neutral-300">Parts on the plate</legend>
+          {rows.map((r, i) => (
+            <div key={i} className="space-y-2 rounded-lg border border-neutral-200 p-2.5 dark:border-neutral-700">
+              <div className="flex gap-2">
+                <select
+                  className={`${inputClass} min-w-0 flex-1`}
+                  value={r.partId}
+                  onChange={(e) => setRow(i, { partId: e.target.value })}
+                  aria-label={`Part ${i + 1}`}
+                  required={i === 0}
+                >
+                  <option value="">Choose a part…</option>
+                  {parts
+                    .filter((p) => p.id === r.partId || !rows.some((x) => x.partId === p.id))
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                </select>
+                {rows.length > 1 && (
+                  <IconButton icon="x" label={`Remove part ${i + 1}`} onClick={() => setRows(rows.filter((_, j) => j !== i))} />
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm text-neutral-600 dark:text-neutral-400">How many</span>
+                <Stepper value={r.quantity} min={1} onChange={(v) => setRow(i, { quantity: v })} label={`Quantity of part ${i + 1}`} />
+              </div>
+            </div>
+          ))}
+          <Button icon="plus" onClick={() => setRows([...rows, { partId: "", quantity: 1 }])} disabled={rows.length >= parts.length}>
+            Add another part
+          </Button>
+        </fieldset>
         <fieldset>
           <legend className="mb-1 text-sm font-medium text-neutral-700 dark:text-neutral-300">Printer</legend>
           <div className="flex flex-wrap gap-2">
@@ -294,7 +359,7 @@ export function LogPrintModal({
         <Field label="Print minutes" hint="Leave blank to use the catalog time.">
           <input type="number" inputMode="numeric" className={inputClass} value={printMinutes} onChange={(e) => setPrintMinutes(e.target.value)} />
         </Field>
-        <Button type="submit" variant="primary" size="lg" disabled={isPending || !partId} className="w-full">
+        <Button type="submit" variant="primary" size="lg" disabled={isPending || !chosen.length} className="w-full">
           {isPending ? "Adding…" : "Add — started now"}
         </Button>
       </form>
