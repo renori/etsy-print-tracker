@@ -98,7 +98,7 @@ export function ExportQuote({ order, onUpdate }: { order: Order; onUpdate: (data
           </Link>{" "}
           and{" "}
           <Link to="/boxes" className="underline">
-            Shipping Boxes
+            Shipping Supplies
           </Link>
           , or weigh it and type it in.
         </p>
@@ -107,7 +107,7 @@ export function ExportQuote({ order, onUpdate }: { order: Order; onUpdate: (data
         <p className="mt-1 text-xs text-sky-800/80 dark:text-sky-300/80">
           Paste your Simple Export prices on{" "}
           <Link to="/boxes" className="underline">
-            Shipping Boxes
+            Shipping Supplies
           </Link>{" "}
           to get a quote.
         </p>

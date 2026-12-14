@@ -105,6 +105,15 @@ function alertsFrom(s: Summary, etsy?: EtsyStatus): Alert[] {
       to: "/boxes",
     });
   }
+  for (const r of s.stock.supplyAlerts ?? []) {
+    out.push({
+      tone: "warning",
+      icon: "box",
+      title: `Reorder ${r.name}${r.kind === "box" ? " boxes" : ""}`,
+      detail: `${Math.round(r.onHand)} ${r.unit} left · runs out around ${r.runsOutOn ? new Date(r.runsOutOn + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "soon"}`,
+      to: "/boxes",
+    });
+  }
   if (s.orders.unlinked)
     out.push({
       tone: "warning",

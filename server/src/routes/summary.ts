@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { db } from "../lib/db.js";
 import { ORDER_STATUS } from "../lib/constants.js";
 import { boxForOrder, normBoxName } from "../lib/boxes.js";
+import { burnReport } from "../lib/supplies.js";
 import { printedStockReport } from "../scheduler/queue.js";
 import { isEtsyConnected } from "../etsy/client.js";
 import { unmappedSales } from "../lib/orderLines.js";
@@ -120,6 +121,13 @@ export default async function summaryRoutes(app: FastifyInstance) {
       })
       .filter((b) => b.short || b.low);
 
+    // ---- supplies: anything to reorder within the next 2 days at the current burn rate ----
+    const soon = new Date(now.getTime() + 2 * 86_400_000).toISOString().slice(0, 10);
+    const flagged = new Set(boxAlerts.map((b) => normBoxName(b.name)));
+    const supplyAlerts = (await burnReport(now)).rows
+      .filter((r) => r.perWeek > 0 && r.orderBy && r.orderBy <= soon && !(r.kind === "box" && flagged.has(normBoxName(r.name))))
+      .map((r) => ({ name: r.name, unit: r.unit, kind: r.kind, onHand: r.onHand, runsOutOn: r.runsOutOn, orderBy: r.orderBy }));
+
     // ---- money ----
     const shipped = orders.filter((o) => o.status === ORDER_STATUS.SHIPPED && o.shippedAt);
     const inRange = (d: Date | null, from: Date, to?: Date) => !!d && d >= from && (!to || d < to);
@@ -142,6 +150,7 @@ export default async function summaryRoutes(app: FastifyInstance) {
       stock: {
         toPrint: stock.filter((s) => s.stillToPrint > 0).map((s) => ({ name: s.part.name, count: s.stillToPrint })),
         boxAlerts,
+        supplyAlerts,
       },
       money: {
         thisMonth: { ...totals(shipped.filter((o) => inRange(o.shippedAt, monthStart))), expenses: exp(monthStart) },

@@ -4,6 +4,8 @@ import { makeResourceHooks } from "./hooks";
 import type {
   BlackoutWindow,
   Box,
+  BurnReport,
+  Supply,
   Expense,
   EtsyLedgerEntry,
   ListingMapping,
@@ -27,7 +29,24 @@ export const ordersApi = makeResourceHooks<Order>("orders", "/orders");
 export const replacementsApi = makeResourceHooks<Replacement>("replacements", "/replacements");
 export const expensesApi = makeResourceHooks<Expense>("expenses", "/expenses");
 export const mileageApi = makeResourceHooks<MileageEntry>("mileage", "/mileage");
-export const boxesApi = makeResourceHooks<Box>("boxes", "/boxes");
+export const boxesApi = makeResourceHooks<Box>("boxes", "/boxes", ["supplies", "summary"]);
+export const suppliesApi = makeResourceHooks<Supply>("supplies", "/supplies", ["summary"]);
+
+export function useSupplyBurn(days: number) {
+  return useQuery({ queryKey: ["supplies", "burn", days], queryFn: () => api.get<BurnReport>(`/supplies/burn?days=${days}`) });
+}
+
+export function useRestock() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (b: { kind: "box" | "supply"; id: string; amount: number }) => api.post<BurnReport>("/supplies/restock", b),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["supplies"] });
+      qc.invalidateQueries({ queryKey: ["boxes"] });
+      qc.invalidateQueries({ queryKey: ["summary"] });
+    },
+  });
+}
 export const ledgerApi =makeResourceHooks<EtsyLedgerEntry>("ledger", "/ledger");
 
 export function useOrdersOpenCount() {
@@ -212,6 +231,8 @@ export interface Summary {
   stock: {
     toPrint: { name: string; count: number }[];
     boxAlerts: { name: string; onHand: number; need: number; reorderAt: number | null; short: boolean; low: boolean }[];
+    /** Boxes/supplies to reorder within 2 days at the current burn rate. */
+    supplyAlerts?: { name: string; unit: string; kind: "box" | "supply"; onHand: number; runsOutOn: string | null; orderBy: string | null }[];
   };
   money: Record<"thisMonth" | "lastMonth", { count: number; gross: number; net: number; expenses: number }> & {
     yearToDate: {

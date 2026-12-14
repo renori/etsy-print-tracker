@@ -1,5 +1,6 @@
 import { db } from "./db.js";
 import { boxForOrder, normBoxName } from "./boxes.js";
+import { moveSupplies } from "./supplies.js";
 
 export type Tx = Parameters<Parameters<typeof db.$transaction>[0]>[0];
 
@@ -25,7 +26,7 @@ export async function syncPackageLabels() {
 
 /**
  * Packing is when stock actually leaves the shelf: the order's parts and one
- * of its box come off (sign -1), or go back on when un-packing (sign +1).
+ * of its box (and its share of packing supplies) come off (sign -1), or go back on when un-packing (sign +1).
  */
 export async function moveStock(tx: Tx, orderId: string, sign: 1 | -1) {
   const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, include: { parts: { include: { part: true } } } });
@@ -37,5 +38,7 @@ export async function moveStock(tx: Tx, orderId: string, sign: 1 | -1) {
     const box = (await tx.box.findMany()).find((b) => normBoxName(b.name) === normBoxName(boxName));
     if (box) await tx.box.update({ where: { id: box.id }, data: { onHand: { increment: sign } } });
   }
+  // Labels, tape, pouches…: once per package (an order riding in another's box uses none).
+  if (!order.shipWith && !order.digital) await moveSupplies(tx, boxName, sign);
 }
 

@@ -187,7 +187,52 @@ export interface Box {
   weightOz?: number | null;
   /** Every order in this box is quoted at this weight (oz). */
   quoteWeightOz?: number | null;
+  /** How many come in one purchase. */
+  packSize?: number | null;
+  /** Days from ordering to in hand (blank = 3). */
+  leadDays?: number | null;
   notes?: string | null;
+}
+
+/** A packing consumable that isn't a box (labels, tape, pouches, paper). */
+export interface Supply {
+  id: string;
+  name: string;
+  unit?: string | null;
+  onHand: number;
+  /** Packages one unit covers (1 for a label, ~40 for a roll of tape). */
+  packagesPerUnit: number;
+  /** Comma-separated box names; blank = every package. */
+  onlyFor?: string | null;
+  packSize?: number | null;
+  leadDays?: number | null;
+  notes?: string | null;
+}
+
+export interface BurnRow {
+  kind: "box" | "supply";
+  id: string;
+  name: string;
+  unit: string;
+  onHand: number;
+  committed: number;
+  perWeek: number;
+  perWeek90: number;
+  daysLeft: number | null;
+  runsOutOn: string | null;
+  orderBy: string | null;
+  leadDays: number;
+  packSize: number | null;
+  packLastsDays: number | null;
+  usedFor: string;
+}
+
+export interface BurnReport {
+  windowDays: number;
+  packagesPerWeek: number;
+  packagesPerWeek90: number;
+  unknownBox: number;
+  rows: BurnRow[];
 }
 
 export interface ListingMappingPart {

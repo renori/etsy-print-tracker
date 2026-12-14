@@ -43,7 +43,7 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
       { to: "/orders", label: "Active Orders", icon: "orders" },
       { to: "/stock", label: "Printed Stock", icon: "stock" },
       { to: "/what-to-print", label: "What to Print", icon: "chart" },
-      { to: "/boxes", label: "Shipping Boxes", icon: "box" },
+      { to: "/boxes", label: "Shipping Supplies", icon: "box" },
     ],
   },
   {
