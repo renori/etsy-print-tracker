@@ -14,7 +14,7 @@ const fields: FieldConfig[] = [
   { key: "filamentPricePerKg", label: "Filament price/kg", type: "number", required: true },
   { key: "filamentCost", label: "Filament cost", type: "number", required: true },
   { key: "electricityCost", label: "Electricity cost", type: "number" },
-  { key: "depreciation", label: "Depreciation", type: "number" },
+  { key: "depreciation", label: "Depreciation (set automatically from printer rates when those are filled in on Printers)", type: "number" },
   { key: "shippingBoxCost", label: "Shipping box cost", type: "number" },
   { key: "bagCost", label: "Bag cost", type: "number" },
   { key: "wrappingCost", label: "Wrapping cost", type: "number" },

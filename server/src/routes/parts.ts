@@ -3,6 +3,7 @@ import { z } from "zod";
 import { db } from "../lib/db.js";
 import { rebuildQueue } from "../scheduler/queue.js";
 import { printedStockReport } from "../scheduler/queue.js";
+import { applyDepreciation } from "../lib/depreciation.js";
 
 const create = z.object({
   name: z.string().min(1),
@@ -43,17 +44,20 @@ export default async function partRoutes(app: FastifyInstance) {
   app.post("/parts", async (req, reply) => {
     const data = create.parse(req.body);
     const row = await db.part.create({ data });
+    // With printer rates set, Depreciation (and Total cost) follow the print time.
+    await applyDepreciation([row.id]);
     reply.code(201);
-    return row;
+    return db.part.findUniqueOrThrow({ where: { id: row.id } });
   });
 
   app.put("/parts/:id", async (req) => {
     const { id } = req.params as { id: string };
     const data = update.parse(req.body);
-    const row = await db.part.update({ where: { id }, data });
+    await db.part.update({ where: { id }, data });
+    if (data.printMinutes !== undefined || data.depreciation !== undefined || data.cost !== undefined) await applyDepreciation([id]);
     // onHand or active changes affect what the queue needs to print.
     await rebuildQueue();
-    return row;
+    return db.part.findUniqueOrThrow({ where: { id } });
   });
 
   app.delete("/parts/:id", async (req, reply) => {

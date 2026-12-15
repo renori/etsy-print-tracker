@@ -39,6 +39,33 @@ export interface Printer {
   name: string;
   active: boolean;
   notes?: string | null;
+  purchasePrice?: number | null;
+  resaleValue?: number | null;
+  lifeYears?: number | null;
+  /** Print hours a year; blank = measured from the print queue log. */
+  hoursPerYear?: number | null;
+  wearPerHour?: number | null;
+}
+
+export interface PrinterRate {
+  id: string;
+  name: string;
+  active: boolean;
+  rate: number | null;
+  hoursPerYear: number;
+  hoursSource: "typed" | "measured" | "assumed";
+  loggedHours: number;
+  loggedDays: number;
+  lossPerYear: number | null;
+  wearPerHour: number;
+  missing: string[];
+}
+
+export interface DepreciationReport {
+  printers: PrinterRate[];
+  shopRate: number | null;
+  auto: boolean;
+  updated?: number;
 }
 
 export interface PlateRecipePart {

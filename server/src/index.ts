@@ -29,6 +29,7 @@ import shipmentRoutes from "./routes/shipments.js";
 import processingRoutes from "./routes/processing.js";
 import pirateShipRoutes from "./routes/pirateShip.js";
 import { startBackupJob } from "./lib/backup.js";
+import { applyDepreciationSoon } from "./lib/depreciation.js";
 import { refreshElectricitySoon } from "./lib/electricity.js";
 import { shipLinkedReplacementsSoon } from "./lib/replacements.js";
 import summaryRoutes from "./routes/summary.js";
@@ -123,3 +124,4 @@ await app.listen({ port, host: "0.0.0.0" });
 
 startEtsySyncJob();
 await startBackupJob();
+applyDepreciationSoon();

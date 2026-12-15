@@ -5,6 +5,7 @@ import type {
   BlackoutWindow,
   Box,
   BurnReport,
+  DepreciationReport,
   Supply,
   Expense,
   EtsyLedgerEntry,
@@ -21,7 +22,22 @@ import type {
 } from "./types";
 
 export const partsApi = makeResourceHooks<Part>("parts", "/parts");
-export const printersApi = makeResourceHooks<Printer>("printers", "/printers");
+export const printersApi = makeResourceHooks<Printer>("printers", "/printers", ["parts"]);
+
+export function useDepreciation() {
+  return useQuery({ queryKey: ["printers", "depreciation"], queryFn: () => api.get<DepreciationReport>("/printers/depreciation") });
+}
+
+export function useSetDepreciationAuto() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (auto: boolean) => api.post<DepreciationReport>("/printers/depreciation", { auto }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["printers"] });
+      qc.invalidateQueries({ queryKey: ["parts"] });
+    },
+  });
+}
 export const plateRecipesApi = makeResourceHooks<PlateRecipe>("plate-recipes", "/plate-recipes");
 export const blackoutApi = makeResourceHooks<BlackoutWindow>("blackout-windows", "/blackout-windows");
 export const listingMappingsApi = makeResourceHooks<ListingMapping>("listing-mappings", "/listing-mappings");

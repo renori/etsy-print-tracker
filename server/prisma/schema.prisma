@@ -49,6 +49,14 @@ model Printer {
   name      String   @unique
   active    Boolean  @default(true)
   notes     String?
+  /// Depreciation for margins (not taxes): what it cost, what it should sell for at the end, and how long you'll run it.
+  purchasePrice Float?
+  resaleValue   Float?
+  lifeYears     Float?
+  /// Print hours a year; blank = measured from the print queue log.
+  hoursPerYear  Float?
+  /// Wear parts (hotends, plates, nozzles) per print hour.
+  wearPerHour   Float?
 
   plateRecipes    PlateRecipe[]
   queueEntries    PlateQueueEntry[]
@@ -100,6 +108,8 @@ model ScheduleSettings {
   shipWithinDays    Int     @default(3)
   /// Most items to put in one drop-off (shipment planner).
   shipmentCap       Int     @default(20)
+  /// Set each part's Depreciation from the printers' hourly rates (when at least one has a purchase price).
+  depreciationAuto  Boolean @default(true)
 }
 
 /// One row per plate — the live print queue / schedule

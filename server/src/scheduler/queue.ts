@@ -3,6 +3,7 @@ import { ORDER_STATUS } from "../lib/constants.js";
 import { packPlates, PartInfo, Recipe } from "./plates.js";
 import { FixedPlate, schedulePlates } from "./schedule.js";
 import { addMinutes } from "./time.js";
+import { applyDepreciationSoon } from "../lib/depreciation.js";
 
 /**
  * Parts still needed across every unpacked open order + unshipped replacement,
@@ -170,6 +171,8 @@ export async function markDone(entryId: string, doneAt: Date = new Date()) {
     }
     await tx.plateQueueEntry.update({ where: { id: entryId }, data: { done: true, doneAt } });
   });
+  // More logged print hours can move the measured hourly rates.
+  applyDepreciationSoon();
   return rebuildQueue();
 }
 
