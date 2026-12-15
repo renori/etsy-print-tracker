@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { db } from "../lib/db.js";
-import { shipReplacement } from "../lib/replacements.js";
+import { setLabelBoughtOn, shipReplacement } from "../lib/replacements.js";
 import { rebuildQueue } from "../scheduler/queue.js";
 
 const partSchema = z.object({ partId: z.string(), quantity: z.number().int().positive() });
@@ -13,6 +13,7 @@ const create = z.object({
   shipByTarget: z.coerce.date().nullable().optional(),
   notes: z.string().nullable().optional(),
   labelCost: z.number().nullable().optional(),
+  labelBoughtOn: z.enum(["Etsy", "Pirate Ship", "Other"]).optional(),
   parts: z.array(partSchema).min(1),
 });
 const update = create.partial().extend({ parts: z.array(partSchema).optional() });
@@ -66,7 +67,15 @@ async function createReplacementOrder(
 }
 
 export default async function replacementRoutes(app: FastifyInstance) {
-  app.get("/replacements", async () => db.replacement.findMany({ include: { parts: { include: { part: true } }, order: { select: { id: true, etsyOrderId: true, status: true } } } }));
+  app.get("/replacements", async () =>
+    db.replacement.findMany({ include: { parts: { include: { part: true } }, order: { select: { id: true, etsyOrderId: true, status: true, netProfit: true, labelCost: true } } } }),
+  );
+
+  app.post("/replacements/:id/label-bought-on", async (req) => {
+    const { id } = req.params as { id: string };
+    const body = z.object({ where: z.enum(["Etsy", "Pirate Ship", "Other"]) }).parse(req.body);
+    return setLabelBoughtOn(id, body.where);
+  });
 
   /** Put an existing, unshipped replacement on Active Orders (e.g. one made before this option existed). */
   app.post("/replacements/:id/order", async (req, reply) => {
@@ -135,7 +144,10 @@ export default async function replacementRoutes(app: FastifyInstance) {
    */
   app.post("/replacements/:id/ship", async (req) => {
     const { id } = req.params as { id: string };
-    const body = z.object({ shippedAt: z.coerce.date().optional(), labelCost: z.number().optional() }).parse(req.body ?? {});
+    const body = z
+      .object({ shippedAt: z.coerce.date().optional(), labelCost: z.number().optional(), labelBoughtOn: z.enum(["Etsy", "Pirate Ship", "Other"]).optional() })
+      .parse(req.body ?? {});
+    if (body.labelBoughtOn) await db.replacement.update({ where: { id: (req.params as { id: string }).id }, data: { labelBoughtOn: body.labelBoughtOn } });
     const shippedAt = body.shippedAt ?? new Date();
 
     await shipReplacement(id, { shippedAt, labelCost: body.labelCost });

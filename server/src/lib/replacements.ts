@@ -45,6 +45,7 @@ export async function shipReplacement(id: string, opts: { shippedAt?: Date; labe
           data: {
             date: shippedAt,
             item: `Replacement ${replacement.code} — label`,
+            vendor: replacement.labelBoughtOn || "Etsy",
             category: "Shipping",
             cost: labelCost,
             taxYear: shippedAt.getFullYear(),
@@ -58,6 +59,13 @@ export async function shipReplacement(id: string, opts: { shippedAt?: Date; labe
 
       await tx.replacement.update({ where: { id }, data });
     });
+}
+
+/** Where a replacement's label was bought; its logged label expense follows. */
+export async function setLabelBoughtOn(id: string, where: string) {
+  const r = await db.replacement.update({ where: { id }, data: { labelBoughtOn: where } });
+  await db.expense.updateMany({ where: { notes: `Auto-logged label cost for replacement ${r.code}` }, data: { vendor: where } });
+  return r;
 }
 
 let chain: Promise<unknown> = Promise.resolve();
@@ -88,7 +96,7 @@ export async function shipLinkedReplacements(): Promise<number> {
   // A label cost typed on a hand-made replacement order after it shipped: log it once.
   const late = await db.order.findMany({
     where: { status: "SHIPPED", labelCostSource: "manual", labelCost: { gt: 0 }, replacement: { shipped: true, labelLoggedAt: null } },
-    select: { etsyOrderId: true, labelCost: true, shippedAt: true, replacement: { select: { id: true, code: true } } },
+    select: { etsyOrderId: true, labelCost: true, shippedAt: true, replacement: { select: { id: true, code: true, labelBoughtOn: true } } },
   });
   for (const o of late) {
     if (isEtsy(o.etsyOrderId) || !o.replacement) continue;
@@ -98,6 +106,7 @@ export async function shipLinkedReplacements(): Promise<number> {
         data: {
           date: at,
           item: `Replacement ${o.replacement.code} — label`,
+          vendor: o.replacement.labelBoughtOn || "Etsy",
           category: "Shipping",
           cost: o.labelCost!,
           taxYear: at.getFullYear(),

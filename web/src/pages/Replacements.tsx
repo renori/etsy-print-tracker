@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ordersApi, replacementsApi, useShipReplacement } from "../api/resources";
+import { ordersApi, replacementsApi, useLabelBoughtOn, useShipReplacement } from "../api/resources";
 import { api } from "../api/client";
 import type { Order, Replacement } from "../api/types";
 import { SuggestInput, type SuggestOption } from "../components/SuggestInput";
@@ -20,6 +20,7 @@ export function Replacements() {
     },
   });
   const { mutate: ship } = useShipReplacement();
+  const boughtOn = useLabelBoughtOn();
   const addOrder = useMutation({
     mutationFn: (id: string) => api.post<Replacement>(`/replacements/${id}/order`, {}),
     onSuccess: () => {
@@ -37,7 +38,7 @@ export function Replacements() {
           New Replacement
         </Button>
       </div>
-      <p className="mb-4 text-sm text-neutral-500">Shipping logs a COGS expense automatically, plus a shipping line if you give it a label cost.</p>
+      <p className="mb-4 text-sm text-neutral-500">Shipping logs a COGS expense automatically, plus a shipping line if you give it a label cost. Labels bought on Etsy are already in Etsy's records, so the tax export doesn't count them twice.</p>
       {addOrder.error && <p className="mb-3 text-sm text-red-700">{(addOrder.error as Error).message}</p>}
       {isLoading ? (
         <p className="text-neutral-400">Loading…</p>
@@ -63,6 +64,20 @@ export function Replacements() {
                   <div className="text-xs text-neutral-400">
                     Requested {fmtDate(r.requestedAt)} · COGS logged {fmtDate(r.cogsLoggedAt)} · Label logged {fmtDate(r.labelLoggedAt)}
                   </div>
+                  {!(r.order && /^\d+$/.test(r.order.etsyOrderId)) && (
+                    <label className="mt-1.5 flex items-center gap-2 text-sm">
+                      <span className="text-neutral-600 dark:text-neutral-400">Label bought on</span>
+                      <select
+                        className={`${inputClass} !w-auto !min-h-9 !py-1`}
+                        value={r.labelBoughtOn ?? "Etsy"}
+                        onChange={(e) => boughtOn.mutate({ id: r.id, where: e.target.value })}
+                      >
+                        {["Etsy", "Pirate Ship", "Other"].map((w) => (
+                          <option key={w}>{w}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                 </div>
                 {r.shipped ? (
                   <span className="rounded bg-emerald-100 px-2 py-1 text-xs font-medium text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300">
@@ -84,7 +99,7 @@ export function Replacements() {
                       onChange={(e) => setLabelCostDraft((prev) => ({ ...prev, [r.id]: e.target.value }))}
                     />
                     <button
-                      onClick={() => ship({ id: r.id, labelCost: labelCostDraft[r.id] ? Number(labelCostDraft[r.id]) : undefined })}
+                      onClick={() => ship({ id: r.id, labelCost: labelCostDraft[r.id] ? Number(labelCostDraft[r.id]) : undefined, labelBoughtOn: r.labelBoughtOn })}
                       className={btn("success")}
                     >
                       Ship

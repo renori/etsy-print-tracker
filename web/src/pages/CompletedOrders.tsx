@@ -1,11 +1,23 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ordersApi, useEtsyStatus, useEtsySyncNow } from "../api/resources";
+import { ordersApi, replacementCost, replacementsApi, useEtsyStatus, useEtsySyncNow } from "../api/resources";
 import { api } from "../api/client";
 import { useConfirm } from "../components/ConfirmDialog";
-import type { Order } from "../api/types";
+import type { Order, Replacement } from "../api/types";
 import { fmtDate, fmtMoney } from "../lib/format";
 import { Button, EtsyOrderLink, PageHeader } from "../components/ui";
+
+/** Replacements sent for this order, what they cost, and the order's net after them. */
+function AfterReplacements({ order, reps }: { order: Order; reps: Replacement[] }) {
+  if (!reps.length) return null;
+  const cost = reps.reduce((n, r) => n + replacementCost(r), 0);
+  return (
+    <div className="text-xs font-normal whitespace-nowrap text-amber-800 dark:text-amber-300" title={reps.map((r) => `${r.code}: ${fmtMoney(replacementCost(r))}`).join("\n")}>
+      {reps.map((r) => r.code).join(", ")} −{fmtMoney(cost)}
+      {order.netProfit != null && <> · {fmtMoney(order.netProfit - cost)} after</>}
+    </div>
+  );
+}
 
 const pct = (m: number | null | undefined) => (m != null ? `${Math.round(m * 100)}%` : "—");
 
@@ -149,6 +161,20 @@ function CancelControl({ order }: { order: Order }) {
 
 export function CompletedOrders() {
   const { data, isLoading } = ordersApi.useList();
+  const { data: replacements } = replacementsApi.useList();
+  const repsFor = new Map<string, Replacement[]>();
+  const norm = (n: string) => n.trim().toLowerCase();
+  for (const r of replacements ?? []) {
+    let k = r.originalOrderId?.trim();
+    if (!k) {
+      // No order # on the replacement: the buyer's latest order placed before it was requested (not a replacement order itself).
+      const theirs = (data ?? [])
+        .filter((o) => !o.replacementId && norm(o.buyerName) === norm(r.buyerName) && new Date(o.orderedAt) <= new Date(r.requestedAt))
+        .sort((a, b) => new Date(b.orderedAt).getTime() - new Date(a.orderedAt).getTime());
+      k = theirs[0]?.etsyOrderId;
+    }
+    if (k) repsFor.set(k, [...(repsFor.get(k) ?? []), r]);
+  }
   const { data: etsy } = useEtsyStatus();
   const sync = useEtsySyncNow();
   const shipped = (data ?? [])
@@ -209,6 +235,7 @@ export function CompletedOrders() {
                   </span>
                   <span className="font-semibold tabular-nums">{fmtMoney(o.netProfit)}</span>
                 </div>
+                <AfterReplacements order={o} reps={repsFor.get(o.etsyOrderId) ?? []} />
                 {(o.refunded ?? 0) > 0 && <div className="text-xs font-medium text-red-700 dark:text-red-400">Refunded {fmtMoney(o.refunded)} to the buyer</div>}
                 <CancelControl order={o} />
                 <div className="text-xs text-neutral-500">
@@ -274,7 +301,10 @@ export function CompletedOrders() {
                       <LabelCost order={o} />
                     </td>
                     <td className="px-3 py-2 tabular-nums">{fmtMoney(o.productionCost)}</td>
-                    <td className="px-3 py-2 font-semibold tabular-nums">{fmtMoney(o.netProfit)}</td>
+                    <td className="px-3 py-2 font-semibold tabular-nums">
+                      {fmtMoney(o.netProfit)}
+                      <AfterReplacements order={o} reps={repsFor.get(o.etsyOrderId) ?? []} />
+                    </td>
                     <td className="px-3 py-2 tabular-nums">{pct(o.margin)}</td>
                   </tr>
                 ))}

@@ -255,6 +255,8 @@ model Replacement {
   shipped          Boolean   @default(false)
   shippedAt        DateTime?
   labelCost        Float?
+  /// Where the label was bought: "Etsy" (already in Etsy's records), "Pirate Ship" or "Other".
+  labelBoughtOn    String    @default("Etsy")
   cogsLoggedAt     DateTime?
   labelLoggedAt    DateTime?
 

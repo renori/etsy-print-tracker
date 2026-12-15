@@ -141,14 +141,35 @@ export function useUpdateScheduleSettings() {
 export function useShipReplacement() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, labelCost }: { id: string; labelCost?: number }) =>
-      api.post<Replacement>(`/replacements/${id}/ship`, { labelCost }),
+    mutationFn: ({ id, labelCost, labelBoughtOn }: { id: string; labelCost?: number; labelBoughtOn?: string }) =>
+      api.post<Replacement>(`/replacements/${id}/ship`, { labelCost, labelBoughtOn }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["replacements"] });
       qc.invalidateQueries({ queryKey: ["expenses"] });
       qc.invalidateQueries({ queryKey: ["queue"] });
     },
   });
+}
+
+export function useLabelBoughtOn() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, where }: { id: string; where: string }) => api.post<Replacement>(`/replacements/${id}/label-bought-on`, { where }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["replacements"] });
+      qc.invalidateQueries({ queryKey: ["expenses"] });
+    },
+  });
+}
+
+/**
+ * What a replacement cost: a linked Etsy order's own loss (it already nets the label,
+ * production and anything the buyer paid), otherwise its label plus the parts' cost.
+ */
+export function replacementCost(r: Replacement): number {
+  if (r.order && /^\d+$/.test(r.order.etsyOrderId) && r.order.netProfit != null) return Math.max(0, -r.order.netProfit);
+  const parts = r.parts.reduce((n, p) => n + (p.part?.cost ?? 0) * p.quantity, 0);
+  return (r.labelCost ?? r.order?.labelCost ?? 0) + parts;
 }
 
 export function useEtsyStatus() {
