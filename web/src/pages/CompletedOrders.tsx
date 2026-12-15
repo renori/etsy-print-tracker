@@ -184,7 +184,9 @@ export function CompletedOrders() {
   const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
   const thisMonth = shipped.filter((o) => o.shippedAt && new Date(o.shippedAt) >= monthStart);
   const sum = (xs: Order[], k: "netProfit" | "etsyGross") => xs.reduce((s, o) => s + (o[k] ?? 0), 0);
-  const pending = shipped.filter((o) => o.etsyEarnings == null).length;
+  // Only real Etsy orders (numeric order #) ever get Etsy's numbers; hand-made ones like replacement orders don't.
+  const waiting = shipped.filter((o) => o.etsyEarnings == null && /^\d+$/.test(o.etsyOrderId));
+  const pending = waiting.length;
   const noLabel = shipped.filter((o) => o.etsyEarnings != null && o.labelCost == null).length;
   const estimated = shipped.filter((o) => o.labelCostSource === "estimate" || o.labelCostSource === "quote").length;
 
@@ -216,7 +218,18 @@ export function CompletedOrders() {
       )}
       {(pending > 0 || noLabel > 0) && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-          {pending > 0 && `${pending} order${pending === 1 ? "" : "s"} waiting on Etsy's ledger — numbers fill in on the next sync. `}
+          {pending > 0 && (
+            <>
+              {pending} order{pending === 1 ? "" : "s"} waiting on Etsy's ledger (
+              {waiting.slice(0, 6).map((o, i) => (
+                <span key={o.id}>
+                  {i > 0 && ", "}
+                  <EtsyOrderLink id={o.etsyOrderId} hash={false} /> {o.buyerName}
+                </span>
+              ))}
+              {pending > 6 && `, +${pending - 6} more`}): numbers fill in on the next sync.{" "}
+            </>
+          )}
           {noLabel > 0 && `${noLabel} need${noLabel === 1 ? "s" : ""} a label cost — tap “+ label” to add it.`}
         </p>
       )}
