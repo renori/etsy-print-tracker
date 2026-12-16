@@ -1,5 +1,43 @@
 import { db } from "./db.js";
 import { rebuildQueue } from "../scheduler/queue.js";
+import { moveStock } from "./stock.js";
+
+const isEtsyId = (id: string) => /^\d+$/.test(id);
+
+/**
+ * Cancels an unshipped replacement. Its order on Active Orders goes too when
+ * it's one made in the tracker (packed parts and box go back on the shelf);
+ * an Etsy order is only unlinked, since it has to be canceled on Etsy.
+ * Returns what happened to the order.
+ */
+export async function cancelReplacement(id: string): Promise<{ order: "removed" | "unlinked" | null; orderId?: string }> {
+  const r = await db.replacement.findUniqueOrThrow({ where: { id }, include: { order: true } });
+  if (r.shipped) throw Object.assign(new Error(`${r.code} already shipped, so it can't be canceled.`), { statusCode: 409 });
+  let result: { order: "removed" | "unlinked" | null; orderId?: string } = { order: null };
+  await db.$transaction(async (tx) => {
+    const o = r.order;
+    if (o && o.status !== "SHIPPED") {
+      if (isEtsyId(o.etsyOrderId)) {
+        await tx.order.update({ where: { id: o.id }, data: { replacementId: null } });
+        result = { order: "unlinked", orderId: o.etsyOrderId };
+      } else {
+        if (o.packed) await moveStock(tx, o.id, 1);
+        await tx.order.updateMany({ where: { shipWith: o.etsyOrderId }, data: { shipWith: null } });
+        await tx.order.delete({ where: { id: o.id } });
+        result = { order: "removed", orderId: o.etsyOrderId };
+      }
+    }
+    await tx.replacement.update({ where: { id }, data: { canceled: true, canceledAt: new Date() } });
+  });
+  await rebuildQueue();
+  return result;
+}
+
+/** Undo a cancel: it counts again (add it back to Active Orders from Replacements if needed). */
+export async function uncancelReplacement(id: string) {
+  await db.replacement.update({ where: { id }, data: { canceled: false, canceledAt: null } });
+  await rebuildQueue();
+}
 
 /**
  * Marks a replacement shipped and logs its expenses exactly as the sheet's
@@ -81,7 +119,7 @@ export function shipLinkedReplacementsSoon() {
  */
 export async function shipLinkedReplacements(): Promise<number> {
   const orders = await db.order.findMany({
-    where: { status: "SHIPPED", replacementId: { not: null }, replacement: { shipped: false } },
+    where: { status: "SHIPPED", replacementId: { not: null }, replacement: { shipped: false, canceled: false } },
     select: { replacementId: true, shippedAt: true, labelCost: true, labelCostSource: true, etsyOrderId: true },
   });
   const isEtsy = (id: string) => /^\d+$/.test(id);

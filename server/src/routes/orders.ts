@@ -288,6 +288,9 @@ export default async function orderRoutes(app: FastifyInstance) {
       if (o.packed && o.status !== ORDER_STATUS.SHIPPED) await moveStock(tx, id, 1);
       await tx.order.updateMany({ where: { shipWith: o.etsyOrderId }, data: { shipWith: null } }); // its package mates ship on their own
       await tx.order.delete({ where: { id } });
+      // Removing a replacement's own (tracker-made) order cancels the replacement, or it would just be queued to print again.
+      if (o.replacementId && !/^\d+$/.test(o.etsyOrderId))
+        await tx.replacement.updateMany({ where: { id: o.replacementId, shipped: false }, data: { canceled: true, canceledAt: new Date() } });
     });
     await rebuildQueue();
     reply.code(204);

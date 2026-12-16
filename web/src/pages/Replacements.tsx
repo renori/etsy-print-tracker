@@ -8,6 +8,58 @@ import { fmtDate, fmtMoney } from "../lib/format";
 import { Modal } from "../components/Modal";
 import { PartsPicker, type PartQtyRow } from "../components/PartsPicker";
 import { Button, EtsyOrderLink, btn, inputClass } from "../components/ui";
+import { useConfirm } from "../components/ConfirmDialog";
+
+/** Cancel an unshipped replacement (and its tracker-made order), or undo a cancel. */
+function CancelReplacement({ r }: { r: Replacement }) {
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const [note, setNote] = useState<string | null>(null);
+  const refresh = () => {
+    for (const k of ["replacements", "orders", "queue", "parts", "boxes"]) qc.invalidateQueries({ queryKey: [k] });
+  };
+  const cancel = useMutation({
+    mutationFn: () => api.post<{ order: "removed" | "unlinked" | null; orderId?: string }>(`/replacements/${r.id}/cancel`, {}),
+    onSuccess: (res) => {
+      refresh();
+      if (res.order === "unlinked") setNote(`Etsy order ${res.orderId} is still open: cancel it on Etsy.`);
+    },
+  });
+  const undo = useMutation({ mutationFn: () => api.post(`/replacements/${r.id}/uncancel`, {}), onSuccess: refresh });
+
+  if (r.canceled)
+    return (
+      <div className="flex flex-col items-end gap-1">
+        <span className="rounded bg-neutral-200 px-2 py-1 text-xs font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">Canceled {fmtDate(r.canceledAt)}</span>
+        {note && <span className="max-w-60 text-right text-xs text-amber-700 dark:text-amber-400">{note}</span>}
+        <button type="button" className="min-h-8 text-xs text-neutral-500 underline" disabled={undo.isPending} onClick={() => undo.mutate()}>
+          Undo cancel
+        </button>
+      </div>
+    );
+  if (r.shipped) return null;
+  const etsy = r.order && /^\d+$/.test(r.order.etsyOrderId);
+  return (
+    <>
+      <button
+        type="button"
+        disabled={cancel.isPending}
+        className="min-h-8 text-xs text-neutral-500 underline hover:text-red-700"
+        onClick={async () => {
+          const what = !r.order
+            ? "It won't be printed or shipped."
+            : etsy
+              ? `It's unlinked from Etsy order ${r.order.etsyOrderId}, which stays open: cancel that one on Etsy.`
+              : `Its order on Active Orders is removed too${r.order.status !== "SHIPPED" ? "; if it was packed, the parts and box go back on the shelf" : ""}.`;
+          if (await confirm({ message: `Cancel replacement ${r.code} for ${r.buyerName}? ${what}`, confirmLabel: "Cancel replacement", cancelLabel: "Keep it", danger: true })) cancel.mutate();
+        }}
+      >
+        Cancel replacement
+      </button>
+      {cancel.error && <span className="text-xs text-red-700">{(cancel.error as Error).message}</span>}
+    </>
+  );
+}
 
 export function Replacements() {
   const { data, isLoading } = replacementsApi.useList();
@@ -79,13 +131,18 @@ export function Replacements() {
                     </label>
                   )}
                 </div>
-                {r.shipped ? (
+                {r.canceled ? (
+                  <CancelReplacement r={r} />
+                ) : r.shipped ? (
                   <span className="rounded bg-emerald-100 px-2 py-1 text-xs font-medium text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300">
                     Shipped · label {fmtMoney(r.labelCost)}
                     {r.order && /^\d+$/.test(r.order.etsyOrderId) && " (on the Etsy order)"}
                   </span>
                 ) : r.order ? (
-                  <span className="rounded bg-sky-100 px-2 py-1 text-xs font-medium text-sky-800 dark:bg-sky-950 dark:text-sky-300">{/^\d+$/.test(r.order.etsyOrderId) ? "Linked to Etsy order" : "On Active Orders"}</span>
+                  <div className="flex flex-col items-end gap-1">
+                    <span className="rounded bg-sky-100 px-2 py-1 text-xs font-medium text-sky-800 dark:bg-sky-950 dark:text-sky-300">{/^\d+$/.test(r.order.etsyOrderId) ? "Linked to Etsy order" : "On Active Orders"}</span>
+                    <CancelReplacement r={r} />
+                  </div>
                 ) : (
                   <div className="flex flex-wrap items-center gap-2">
                     <Button icon="plus" onClick={() => addOrder.mutate(r.id)} disabled={addOrder.isPending}>
@@ -104,6 +161,7 @@ export function Replacements() {
                     >
                       Ship
                     </button>
+                    <CancelReplacement r={r} />
                   </div>
                 )}
               </div>

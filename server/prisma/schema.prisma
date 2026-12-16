@@ -264,6 +264,9 @@ model Replacement {
   notes            String?
   shipped          Boolean   @default(false)
   shippedAt        DateTime?
+  /// No longer being sent: left out of what to print, its hand-made order removed.
+  canceled         Boolean   @default(false)
+  canceledAt       DateTime?
   labelCost        Float?
   /// Where the label was bought: "Etsy" (already in Etsy's records), "Pirate Ship" or "Other".
   labelBoughtOn    String    @default("Etsy")

@@ -288,6 +288,8 @@ export interface Replacement {
   notes?: string | null;
   shipped: boolean;
   shippedAt?: string | null;
+  canceled?: boolean;
+  canceledAt?: string | null;
   labelCost?: number | null;
   /** Where the label was bought: "Etsy" (already in Etsy's records), "Pirate Ship" or "Other". */
   labelBoughtOn?: string;

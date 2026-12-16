@@ -637,22 +637,26 @@ function RemoveOrder({ order }: { order: Order }) {
   const remove = useMutation({
     mutationFn: () => api.del(`/orders/${order.id}`),
     onSuccess: () => {
-      for (const k of ["orders", "queue", "parts", "boxes"]) qc.invalidateQueries({ queryKey: [k] });
+      for (const k of ["orders", "queue", "parts", "boxes", "replacements"]) qc.invalidateQueries({ queryKey: [k] });
     },
   });
   if (order.status === "SHIPPED") return null;
+  // A replacement order made in the tracker (code, not an Etsy number): removing it cancels the replacement.
+  const repl = !!order.replacementId && !/^\d+$/.test(order.etsyOrderId);
   return (
     <button
       type="button"
       disabled={remove.isPending}
       onClick={async (e) => {
         e.preventDefault();
-        const msg = `Remove order #${order.etsyOrderId} from ${order.buyerName}?\n\nUse this for orders that don't exist on Etsy (e.g. a checkout that was never paid).${order.packed ? " Its packed parts and box go back on the shelf." : ""}`;
-        if (await confirm({ message: msg, confirmLabel: "Remove", danger: true })) remove.mutate();
+        const msg = repl
+          ? `Cancel replacement ${order.etsyOrderId} for ${order.buyerName}? The order comes off Active Orders and the replacement is marked canceled, so nothing gets printed for it.${order.packed ? " Its packed parts and box go back on the shelf." : ""}`
+          : `Remove order #${order.etsyOrderId} from ${order.buyerName}?\n\nUse this for orders that don't exist on Etsy (e.g. a checkout that was never paid).${order.packed ? " Its packed parts and box go back on the shelf." : ""}`;
+        if (await confirm({ message: msg, confirmLabel: repl ? "Cancel replacement" : "Remove", cancelLabel: repl ? "Keep it" : undefined, danger: true })) remove.mutate();
       }}
       className="mt-1 min-h-8 text-xs text-neutral-500 underline hover:text-red-700"
     >
-      Remove order
+      {repl ? "Cancel replacement" : "Remove order"}
     </button>
   );
 }

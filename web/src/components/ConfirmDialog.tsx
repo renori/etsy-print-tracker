@@ -5,6 +5,8 @@ interface Ask {
   message: string;
   /** Text on the confirm button (default "OK"). */
   confirmLabel?: string;
+  /** Text on the dismiss button (default "Cancel"). */
+  cancelLabel?: string;
   /** Red confirm button, for deletes. */
   danger?: boolean;
 }
@@ -50,7 +52,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               {open.message}
             </p>
             <div className="mt-5 grid grid-cols-2 gap-2">
-              <Button onClick={() => close(false)}>Cancel</Button>
+              <Button onClick={() => close(false)}>{open.cancelLabel ?? "Cancel"}</Button>
               <Button ref={confirmRef} variant={open.danger ? "danger" : "primary"} onClick={() => close(true)}>
                 {open.confirmLabel ?? "OK"}
               </Button>

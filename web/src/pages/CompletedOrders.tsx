@@ -164,7 +164,7 @@ export function CompletedOrders() {
   const { data: replacements } = replacementsApi.useList();
   const repsFor = new Map<string, Replacement[]>();
   const norm = (n: string) => n.trim().toLowerCase();
-  for (const r of replacements ?? []) {
+  for (const r of (replacements ?? []).filter((x) => !x.canceled)) {
     let k = r.originalOrderId?.trim();
     if (!k) {
       // No order # on the replacement: the buyer's latest order placed before it was requested (not a replacement order itself).

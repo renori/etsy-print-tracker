@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { db } from "../lib/db.js";
-import { setLabelBoughtOn, shipReplacement } from "../lib/replacements.js";
+import { cancelReplacement, setLabelBoughtOn, shipReplacement, uncancelReplacement } from "../lib/replacements.js";
 import { rebuildQueue } from "../scheduler/queue.js";
 
 const partSchema = z.object({ partId: z.string(), quantity: z.number().int().positive() });
@@ -84,6 +84,7 @@ export default async function replacementRoutes(app: FastifyInstance) {
     const r = await db.replacement.findUnique({ where: { id }, include: { parts: { include: { part: true } }, order: true } });
     if (!r) return reply.code(404).send({ error: "That replacement no longer exists." });
     if (r.shipped) return reply.code(409).send({ error: `${r.code} is already shipped.` });
+    if (r.canceled) return reply.code(409).send({ error: `${r.code} is canceled. Undo the cancel first.` });
     if (r.order) return reply.code(409).send({ error: `${r.code} is already on Active Orders (order ${r.order.etsyOrderId}).` });
     if (await db.order.findUnique({ where: { etsyOrderId: r.code } }))
       return reply.code(409).send({ error: `An order named ${r.code} already exists: link it from its card on Active Orders instead.` });
@@ -154,6 +155,13 @@ export default async function replacementRoutes(app: FastifyInstance) {
 
     await rebuildQueue();
     return db.replacement.findUniqueOrThrow({ where: { id }, include: { parts: { include: { part: true } }, order: { select: { id: true, etsyOrderId: true, status: true } } } });
+  });
+
+  app.post("/replacements/:id/cancel", async (req) => cancelReplacement((req.params as { id: string }).id));
+
+  app.post("/replacements/:id/uncancel", async (req) => {
+    await uncancelReplacement((req.params as { id: string }).id);
+    return { ok: true };
   });
 
   app.delete("/replacements/:id", async (req, reply) => {
