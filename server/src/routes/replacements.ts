@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { db } from "../lib/db.js";
-import { cancelReplacement, setLabelBoughtOn, shipReplacement, uncancelReplacement } from "../lib/replacements.js";
+import { cancelReplacement, deletePreview, deleteReplacement, setLabelBoughtOn, shipReplacement, uncancelReplacement } from "../lib/replacements.js";
 import { rebuildQueue } from "../scheduler/queue.js";
 
 const partSchema = z.object({ partId: z.string(), quantity: z.number().int().positive() });
@@ -164,10 +164,10 @@ export default async function replacementRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  app.get("/replacements/:id/delete-preview", async (req) => deletePreview((req.params as { id: string }).id));
+
   app.delete("/replacements/:id", async (req, reply) => {
-    const { id } = req.params as { id: string };
-    await db.replacement.delete({ where: { id } });
-    await rebuildQueue();
+    await deleteReplacement((req.params as { id: string }).id);
     reply.code(204);
   });
 }

@@ -10,6 +10,45 @@ import { PartsPicker, type PartQtyRow } from "../components/PartsPicker";
 import { Button, EtsyOrderLink, btn, inputClass } from "../components/ui";
 import { useConfirm } from "../components/ConfirmDialog";
 
+/** Delete a replacement completely, after saying exactly what goes with it. */
+function DeleteReplacement({ r }: { r: Replacement }) {
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const del = useMutation({
+    mutationFn: () => api.del(`/replacements/${r.id}`),
+    onSuccess: () => {
+      for (const k of ["replacements", "orders", "queue", "parts", "boxes", "expenses", "summary"]) qc.invalidateQueries({ queryKey: [k] });
+    },
+  });
+  return (
+    <>
+      <button
+        type="button"
+        disabled={del.isPending}
+        className="min-h-8 text-xs text-neutral-500 underline hover:text-red-700"
+        onClick={async () => {
+          const p = await api.get<{ order: { etsyOrderId: string; etsy: boolean; packed: boolean; shipped: boolean } | null; expenses: number; expenseTotal: number }>(
+            `/replacements/${r.id}/delete-preview`,
+          );
+          const also = [
+            p.order && !p.order.etsy && `its order ${p.order.etsyOrderId}${p.order.shipped ? " (shipped)" : p.order.packed ? " (packed parts and box go back on the shelf)" : ""}`,
+            p.expenses > 0 && `the ${p.expenses} expense${p.expenses > 1 ? "s" : ""} it logged (${fmtMoney(p.expenseTotal)}: parts cost and label)`,
+          ].filter(Boolean);
+          const msg =
+            `Delete replacement ${r.code} for ${r.buyerName} completely? This can't be undone.` +
+            (also.length ? ` Also deleted: ${also.join(", and ")}.` : "") +
+            (p.order?.etsy ? ` Etsy order ${p.order.etsyOrderId} stays; it's just unlinked.` : "") +
+            (r.shipped ? " If it really was sent, Cancel isn't available, so only delete it if it was entered by mistake." : "");
+          if (await confirm({ message: msg, confirmLabel: "Delete", cancelLabel: "Keep it", danger: true })) del.mutate();
+        }}
+      >
+        Delete
+      </button>
+      {del.error && <span className="text-xs text-red-700">{(del.error as Error).message}</span>}
+    </>
+  );
+}
+
 /** Cancel an unshipped replacement (and its tracker-made order), or undo a cancel. */
 function CancelReplacement({ r }: { r: Replacement }) {
   const qc = useQueryClient();
@@ -130,6 +169,9 @@ export function Replacements() {
                       </select>
                     </label>
                   )}
+                  <div className="mt-1">
+                    <DeleteReplacement r={r} />
+                  </div>
                 </div>
                 {r.canceled ? (
                   <CancelReplacement r={r} />

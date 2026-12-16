@@ -33,6 +33,38 @@ export async function cancelReplacement(id: string): Promise<{ order: "removed" 
   return result;
 }
 
+/** What deleting a replacement would also remove, for the confirm message. */
+export async function deletePreview(id: string) {
+  const r = await db.replacement.findUniqueOrThrow({ where: { id }, include: { order: true } });
+  const expenses = await db.expense.findMany({ where: { notes: { in: [`Auto-logged COGS for replacement ${r.code}`, `Auto-logged label cost for replacement ${r.code}`] } } });
+  return {
+    code: r.code,
+    order: r.order ? { etsyOrderId: r.order.etsyOrderId, etsy: isEtsyId(r.order.etsyOrderId), packed: r.order.packed, shipped: r.order.status === "SHIPPED" } : null,
+    expenses: expenses.length,
+    expenseTotal: Math.round(expenses.reduce((n, e) => n + e.cost, 0) * 100) / 100,
+  };
+}
+
+/**
+ * Deletes a replacement completely: its parts list, the expenses it logged
+ * (COGS and label), and its tracker-made order (packed, unshipped parts and
+ * box go back on the shelf). An Etsy order is kept and just unlinked.
+ */
+export async function deleteReplacement(id: string) {
+  const r = await db.replacement.findUniqueOrThrow({ where: { id }, include: { order: true } });
+  await db.$transaction(async (tx) => {
+    const o = r.order;
+    if (o && !isEtsyId(o.etsyOrderId)) {
+      if (o.packed && o.status !== "SHIPPED") await moveStock(tx, o.id, 1);
+      await tx.order.updateMany({ where: { shipWith: o.etsyOrderId }, data: { shipWith: null } });
+      await tx.order.delete({ where: { id: o.id } });
+    }
+    await tx.expense.deleteMany({ where: { notes: { in: [`Auto-logged COGS for replacement ${r.code}`, `Auto-logged label cost for replacement ${r.code}`] } } });
+    await tx.replacement.delete({ where: { id } }); // an Etsy order's link is cleared by the relation
+  });
+  await rebuildQueue();
+}
+
 /** Undo a cancel: it counts again (add it back to Active Orders from Replacements if needed). */
 export async function uncancelReplacement(id: string) {
   await db.replacement.update({ where: { id }, data: { canceled: false, canceledAt: null } });
