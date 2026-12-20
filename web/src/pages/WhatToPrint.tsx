@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { fmtDateTime, fmtHours, fmtMoney } from "../lib/format";
 import { Button, PageHeader, inputClass } from "../components/ui";
-import { partsApi, printersApi } from "../api/resources";
+import { partsApi, plateRecipesApi, printersApi } from "../api/resources";
 import { LogPrintModal } from "./Dashboard";
 
 interface Row {
@@ -48,7 +48,9 @@ export function WhatToPrint() {
   const [cover, setCover] = useState("");
   const [showAll, setShowAll] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
-  const [starting, setStarting] = useState<{ partId: string; quantity: number }[] | null>(null);
+  /** Parts the plate is built around ([] = blank, null = closed). */
+  const [starting, setStarting] = useState<string[] | null>(null);
+  const { data: recipes } = plateRecipesApi.useList();
   const { data: parts } = partsApi.useList();
   const { data: printers } = printersApi.useList();
   const setPrintAhead = useMutation({
@@ -98,8 +100,8 @@ export function WhatToPrint() {
             Start a print
           </Button>
           {suggestions.length > 1 && (
-            <Button size="sm" onClick={() => setStarting(suggestions.map((x) => ({ partId: x.partId, quantity: x.suggest })))}>
-              Start all {suggestions.length} suggestions
+            <Button size="sm" onClick={() => setStarting(["*"])}>
+              Fill a plate with suggestions
             </Button>
           )}
         </div>
@@ -120,7 +122,7 @@ export function WhatToPrint() {
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-0.5">
                   <span className="text-xs text-neutral-500 tabular-nums">{x.printMinutes ? fmtHours(x.suggest * x.printMinutes) : ""}</span>
-                  <Button size="sm" variant="primary" onClick={() => setStarting([{ partId: x.partId, quantity: x.suggest }])} aria-label={`Print ${x.name}`}>
+                  <Button size="sm" variant="primary" onClick={() => setStarting([x.partId])} aria-label={`Print ${x.name}`}>
                     Print
                   </Button>
                   <button
@@ -187,10 +189,14 @@ export function WhatToPrint() {
         <LogPrintModal
           parts={(parts ?? []).filter((p) => p.active)}
           printers={printers ?? []}
-          initialRows={starting}
+          fill={
+            starting.length
+              ? { recipes: recipes ?? [], suggest: new Map(suggestions.map((x) => [x.partId, x.suggest])), focus: starting[0] === "*" ? [] : starting }
+              : undefined
+          }
           title="Start a print"
           submitLabel="Start print now"
-          intro="Starts the plate now on the printer you pick. Change the amounts, or add and remove parts to fill the plate."
+          intro="Filled from your plate recipes for the printer, topped up with other suggested parts that share the plate. Change anything before starting."
           forOrders="Spare stock (What to Print)"
           onStarted={() => qc.invalidateQueries({ queryKey: ["forecast"] })}
           onClose={() => setStarting(null)}
