@@ -155,7 +155,7 @@ function PlateCard({ entry, onStart, onDone, busy }: { entry: QueueEntry; onStar
           </div>
           <div className="text-xs text-neutral-500">
             {Math.round(entry.printMinutes)} min{entry.forOrders && ` · ${entry.forOrders}`}
-            {entry.manualEntry && !/logged by hand/i.test(entry.forOrders ?? "") && " · logged by hand"}
+            {entry.manualEntry && !/logged by hand|What to Print/i.test(entry.forOrders ?? "") && " · logged by hand"}
           </div>
         </div>
         {!entry.started ? (
@@ -279,30 +279,51 @@ export function LogPrintModal({
   parts,
   printers,
   onClose,
+  initialRows,
+  title = "Log a print",
+  intro = "For a plate you already started without tapping Start. It's logged as started now.",
+  forOrders,
+  onStarted,
+  submitLabel = "Add — started now",
 }: {
   parts: { id: string; name: string }[];
   printers: { id: string; name: string; active: boolean }[];
   onClose: () => void;
+  /** Parts to prefill; still editable. */
+  initialRows?: { partId: string; quantity: number }[];
+  title?: string;
+  intro?: string;
+  forOrders?: string;
+  onStarted?: () => void;
+  submitLabel?: string;
 }) {
   const { mutate: logPrint, isPending } = useLogPrint();
   const active = printers.filter((p) => p.active);
-  const [rows, setRows] = useState<{ partId: string; quantity: number }[]>([{ partId: "", quantity: 1 }]);
+  const [rows, setRows] = useState<{ partId: string; quantity: number }[]>(initialRows?.length ? initialRows : [{ partId: "", quantity: 1 }]);
   const [printerId, setPrinterId] = useState(active.length === 1 ? active[0].id : "");
   const [printMinutes, setPrintMinutes] = useState<string>("");
   const chosen = rows.filter((r) => r.partId && r.quantity > 0);
   const setRow = (i: number, patch: Partial<{ partId: string; quantity: number }>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
   return (
-    <Modal title="Log a print" onClose={onClose}>
+    <Modal title={title} onClose={onClose}>
       <form
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
           if (!chosen.length) return;
-          logPrint({ printerId: printerId || null, printMinutes: printMinutes ? Number(printMinutes) : undefined, parts: chosen }, { onSuccess: onClose });
+          logPrint(
+            { printerId: printerId || null, printMinutes: printMinutes ? Number(printMinutes) : undefined, forOrders, parts: chosen },
+            {
+              onSuccess: () => {
+                onStarted?.();
+                onClose();
+              },
+            },
+          );
         }}
       >
-        <p className="text-sm text-neutral-600 dark:text-neutral-400">For a plate you already started without tapping Start. It's logged as started now.</p>
+        <p className="text-sm text-neutral-600 dark:text-neutral-400">{intro}</p>
         <fieldset className="space-y-3">
           <legend className="mb-1 text-sm font-medium text-neutral-700 dark:text-neutral-300">Parts on the plate</legend>
           {rows.map((r, i) => (
@@ -360,7 +381,7 @@ export function LogPrintModal({
           <input type="number" inputMode="numeric" className={inputClass} value={printMinutes} onChange={(e) => setPrintMinutes(e.target.value)} />
         </Field>
         <Button type="submit" variant="primary" size="lg" disabled={isPending || !chosen.length} className="w-full">
-          {isPending ? "Adding…" : "Add — started now"}
+          {isPending ? "Adding…" : submitLabel}
         </Button>
       </form>
     </Modal>

@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { fmtDateTime, fmtHours, fmtMoney } from "../lib/format";
 import { Button, PageHeader, inputClass } from "../components/ui";
+import { partsApi, printersApi } from "../api/resources";
+import { LogPrintModal } from "./Dashboard";
 
 interface Row {
   partId: string;
@@ -46,6 +48,9 @@ export function WhatToPrint() {
   const [cover, setCover] = useState("");
   const [showAll, setShowAll] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
+  const [starting, setStarting] = useState<{ partId: string; quantity: number }[] | null>(null);
+  const { data: parts } = partsApi.useList();
+  const { data: printers } = printersApi.useList();
   const setPrintAhead = useMutation({
     mutationFn: ({ id, on }: { id: string; on: boolean }) => api.put(`/parts/${id}`, { printAhead: on }),
     onSuccess: () => {
@@ -88,6 +93,16 @@ export function WhatToPrint() {
             </span>
           )}
         </div>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button size="sm" icon="plus" onClick={() => setStarting([])}>
+            Start a print
+          </Button>
+          {suggestions.length > 1 && (
+            <Button size="sm" onClick={() => setStarting(suggestions.map((x) => ({ partId: x.partId, quantity: x.suggest })))}>
+              Start all {suggestions.length} suggestions
+            </Button>
+          )}
+        </div>
         {suggestions.length === 0 ? (
           <p className="mt-2 text-sm text-neutral-500">Nothing pressing: every part has about {r.coverDays} days of sales or more ready to pack.</p>
         ) : (
@@ -105,6 +120,9 @@ export function WhatToPrint() {
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-0.5">
                   <span className="text-xs text-neutral-500 tabular-nums">{x.printMinutes ? fmtHours(x.suggest * x.printMinutes) : ""}</span>
+                  <Button size="sm" variant="primary" onClick={() => setStarting([{ partId: x.partId, quantity: x.suggest }])} aria-label={`Print ${x.name}`}>
+                    Print
+                  </Button>
                   <button
                     type="button"
                     onClick={() => setPrintAhead.mutate({ id: x.partId, on: false })}
@@ -163,6 +181,20 @@ export function WhatToPrint() {
           )}
           <p className="mt-1 text-xs text-neutral-500">Still printed for orders as usual; just never suggested ahead. Same switch as “Suggest printing ahead” in the Parts catalog.</p>
         </section>
+      )}
+
+      {starting && (
+        <LogPrintModal
+          parts={(parts ?? []).filter((p) => p.active)}
+          printers={printers ?? []}
+          initialRows={starting}
+          title="Start a print"
+          submitLabel="Start print now"
+          intro="Starts the plate now on the printer you pick. Change the amounts, or add and remove parts to fill the plate."
+          forOrders="Spare stock (What to Print)"
+          onStarted={() => qc.invalidateQueries({ queryKey: ["forecast"] })}
+          onClose={() => setStarting(null)}
+        />
       )}
 
       <section className="space-y-2 text-xs text-neutral-500">
