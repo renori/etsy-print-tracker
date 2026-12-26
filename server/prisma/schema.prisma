@@ -440,3 +440,18 @@ model ProcessingChange {
   ok        Boolean
   error     String?
 }
+
+/// The shop's Etsy listings and their variation options, pulled during sync for the Listing Map.
+model EtsyListing {
+  listingId     String   @id
+  title         String
+  /// active, inactive, sold_out, draft, expired; "removed" once Etsy stops returning it.
+  state         String
+  url           String?
+  listingType   String?
+  /// JSON [{ name, values[] }]: each variation property and its option values.
+  options       String   @default("[]")
+  /// JSON [[{ name, value }]]: every option combination a buyer can pick (one empty combo = no variations).
+  combos        String   @default("[[]]")
+  syncedAt      DateTime @default(now())
+}

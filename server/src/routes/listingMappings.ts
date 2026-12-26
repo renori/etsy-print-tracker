@@ -3,6 +3,8 @@ import { z } from "zod";
 import { db } from "../lib/db.js";
 import { relinkOpenOrders, unmappedSales } from "../lib/orderLines.js";
 import { rebuildQueue } from "../scheduler/queue.js";
+import { listingCoverage, syncListings } from "../etsy/listings.js";
+import { isEtsyConnected } from "../etsy/client.js";
 
 /** After any Listing Map change, re-link open orders and replan the queue. */
 async function relink() {
@@ -39,6 +41,14 @@ export default async function listingMappingRoutes(app: FastifyInstance) {
   app.get("/listing-mappings", async () => db.listingMapping.findMany({ include: { parts: { include: { part: true } } } }));
 
   app.get("/listing-mappings/unmapped", async () => unmappedSales());
+
+  // The shop's listings and options (pulled from Etsy during sync) and how each is mapped.
+  app.get("/listing-mappings/etsy-listings", async () => listingCoverage());
+  app.post("/listing-mappings/etsy-listings/refresh", async () => {
+    if (!(await isEtsyConnected())) throw Object.assign(new Error("Connect Etsy first (Settings)."), { statusCode: 409 });
+    const result = await syncListings(true);
+    return { result, ...(await listingCoverage()) };
+  });
 
   app.get("/listing-mappings/resolve", async (req) => {
     const q = z.object({ etsyListingId: z.string(), variationText: z.string().default("") }).parse(req.query);

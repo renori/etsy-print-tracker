@@ -6,6 +6,8 @@ import { Modal } from "../components/Modal";
 import { PartsPicker, type PartQtyRow } from "../components/PartsPicker";
 import { Button, Card, Field, Icon, IconButton, PageHeader, inputClass } from "../components/ui";
 import { useConfirm } from "../components/ConfirmDialog";
+import { partsApi } from "../api/resources";
+import { fmtDateTime } from "../lib/format";
 
 interface UnmappedGroup {
   listingId: string;
@@ -15,6 +17,47 @@ interface UnmappedGroup {
 }
 
 type Draft = Partial<ListingMapping> & { etsyListingId: string; listingTitle: string };
+
+type Combo = { name: string; value: string }[];
+interface CoverageOption {
+  combo: Combo;
+  mappingId: string | null;
+  status: "mapped" | "digital" | "unmapped";
+  parts: { partId: string; quantity: number }[];
+  sales: number;
+  guess: { partId: string; name: string } | null;
+}
+interface EtsyListingRow {
+  listingId: string;
+  title: string;
+  state: string;
+  url: string | null;
+  digitalListing: boolean;
+  options: { name: string; values: string[] }[];
+  combos: CoverageOption[];
+  sales: number;
+}
+interface Coverage {
+  syncedAt: string | null;
+  salesDays: number;
+  totals: { listings: number; options: number; unmapped: number };
+  listings: EtsyListingRow[];
+  stale: { mappingId: string; reason: "notOnEtsy" | "matchesNoOption" | "noOptions" }[];
+}
+
+const comboText = (c: Combo) => c.map((v) => v.value).join(" / ");
+/** Same rule as the server: the buyer's "Name: Value" text contains the row's text. */
+const comboMatches = (c: Combo, contains: string) =>
+  c
+    .map((v) => `${v.name}: ${v.value}`)
+    .join(" ")
+    .toLowerCase()
+    .includes(contains.toLowerCase());
+const STALE_TEXT: Record<Coverage["stale"][number]["reason"], string> = {
+  notOnEtsy: "This listing isn't in your shop on Etsy any more (deleted, or a new listing replaced it).",
+  matchesNoOption: "Matches none of this listing's current options on Etsy; the option may have been renamed.",
+  noOptions: "This listing has no options on Etsy now, so a variation rule never matches.",
+};
 
 /** Everything a mapping change can move: the map, which orders are linked, stock "needed", the queue. */
 const AFFECTED = ["listing-mappings", "orders", "parts", "queue", "summary"];
@@ -28,6 +71,15 @@ export function ListingMap() {
     queryFn: () => api.get<UnmappedGroup[]>("/listing-mappings/unmapped"),
     refetchInterval: 60_000,
   });
+  const { data: coverage } = useQuery({ queryKey: ["listing-mappings", "etsy-listings"], queryFn: () => api.get<Coverage>("/listing-mappings/etsy-listings") });
+  const refresh = useMutation({
+    mutationFn: () => api.post<Coverage>("/listing-mappings/etsy-listings/refresh", {}),
+    onSuccess: (d) => qc.setQueryData(["listing-mappings", "etsy-listings"], d),
+  });
+  const { data: partList } = partsApi.useList();
+  const partName = (id: string) => partList?.find((p) => p.id === id)?.name ?? "part";
+  const [onlyGaps, setOnlyGaps] = useState(true);
+  const staleById = new Map((coverage?.stale ?? []).map((x) => [x.mappingId, x.reason]));
   const [editing, setEditing] = useState<Draft | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -125,6 +177,17 @@ export function ListingMap() {
         </section>
       )}
 
+      <EtsyListings
+        coverage={coverage}
+        refreshing={refresh.isPending}
+        refreshError={refresh.error ? (refresh.error as Error).message : null}
+        onRefresh={() => refresh.mutate()}
+        onlyGaps={onlyGaps}
+        setOnlyGaps={setOnlyGaps}
+        partName={partName}
+        onMap={setEditing}
+      />
+
       {isLoading ? (
         <p className="py-10 text-center text-neutral-500">Loading…</p>
       ) : (
@@ -148,6 +211,12 @@ export function ListingMap() {
                     "(digital / nothing to print)"}
                 </div>
                 {m.autoGuessed && <div className="text-xs text-amber-700 dark:text-amber-400">Auto-guessed — please check</div>}
+                {staleById.has(m.id) && (
+                  <div className="mt-0.5 flex items-start gap-1 text-xs text-amber-700 dark:text-amber-400">
+                    <Icon name="alert" className="mt-px h-3.5 w-3.5 shrink-0" />
+                    {STALE_TEXT[staleById.get(m.id)!]}
+                  </div>
+                )}
               </div>
               <div className="flex gap-2">
                 <Button icon="edit" onClick={() => setEditing({ ...m })}>
@@ -164,6 +233,7 @@ export function ListingMap() {
       {editing && (
         <MappingModal
           initial={editing}
+          listings={coverage?.listings ?? []}
           saving={save.isPending}
           error={save.error ? (save.error as Error).message : null}
           onClose={() => setEditing(null)}
@@ -176,12 +246,14 @@ export function ListingMap() {
 
 function MappingModal({
   initial,
+  listings,
   saving,
   error,
   onClose,
   onSave,
 }: {
   initial: Draft;
+  listings: EtsyListingRow[];
   saving: boolean;
   error: string | null;
   onClose: () => void;
@@ -190,6 +262,9 @@ function MappingModal({
   const [etsyListingId, setEtsyListingId] = useState(initial.etsyListingId);
   const [listingTitle, setListingTitle] = useState(initial.listingTitle);
   const [variationContains, setVariationContains] = useState(initial.variationContains ?? "");
+  const listing = listings.find((l) => l.listingId === etsyListingId.trim());
+  const realCombos = listing?.combos.filter((c) => c.combo.length) ?? [];
+  const matching = variationContains.trim() ? realCombos.filter((c) => comboMatches(c.combo, variationContains.trim())) : realCombos;
   const [parts, setParts] = useState<PartQtyRow[]>(
     initial.parts?.length ? initial.parts.map((p) => ({ partId: p.partId, quantity: p.quantity })) : [{ partId: "", quantity: 1 }]
   );
@@ -211,14 +286,49 @@ function MappingModal({
         }}
       >
         <Field label="Etsy listing ID">
-          <input required inputMode="numeric" className={inputClass} value={etsyListingId} onChange={(e) => setEtsyListingId(e.target.value)} />
+          <input
+            required
+            inputMode="numeric"
+            list="etsy-listing-ids"
+            className={inputClass}
+            value={etsyListingId}
+            onChange={(e) => {
+              setEtsyListingId(e.target.value);
+              const l = listings.find((x) => x.listingId === e.target.value.trim());
+              if (l) setListingTitle(l.title);
+            }}
+          />
+          <datalist id="etsy-listing-ids">
+            {listings.map((l) => (
+              <option key={l.listingId} value={l.listingId}>
+                {l.title}
+              </option>
+            ))}
+          </datalist>
         </Field>
         <Field label="Listing title">
           <input required className={inputClass} value={listingTitle} onChange={(e) => setListingTitle(e.target.value)} />
         </Field>
         <Field label="Variation contains" hint='Matches when the buyer’s chosen option includes this text, e.g. "Low Profile". Leave blank to match any variation.'>
-          <input className={inputClass} value={variationContains} onChange={(e) => setVariationContains(e.target.value)} />
+          <input className={inputClass} list="etsy-option-values" value={variationContains} onChange={(e) => setVariationContains(e.target.value)} />
+          <datalist id="etsy-option-values">
+            {(listing?.options ?? []).flatMap((o) => o.values.map((v) => <option key={`${o.name}:${v}`} value={v}>{o.name}</option>))}
+          </datalist>
         </Field>
+        {realCombos.length > 0 && (
+          <div className="rounded-lg bg-neutral-50 p-2.5 text-sm dark:bg-neutral-800/60" aria-live="polite">
+            {matching.length ? (
+              <>
+                <span className="text-neutral-600 dark:text-neutral-400">
+                  {variationContains.trim() ? `Matches ${matching.length} of ${realCombos.length} options on Etsy:` : `Every option (${realCombos.length}) unless a more specific row matches:`}
+                </span>{" "}
+                {matching.map((c) => comboText(c.combo)).join(", ")}
+              </>
+            ) : (
+              <span className="text-amber-700 dark:text-amber-400">Matches none of this listing's options on Etsy: {realCombos.map((c) => comboText(c.combo)).join(", ")}.</span>
+            )}
+          </div>
+        )}
         <div>
           <span className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-300">Parts each sale uses</span>
           <PartsPicker rows={parts} onChange={setParts} />
@@ -230,5 +340,126 @@ function MappingModal({
         </Button>
       </form>
     </Modal>
+  );
+}
+
+/** The shop's listings from Etsy, each option and what the map does with it. */
+function EtsyListings({
+  coverage,
+  refreshing,
+  refreshError,
+  onRefresh,
+  onlyGaps,
+  setOnlyGaps,
+  partName,
+  onMap,
+}: {
+  coverage: Coverage | undefined;
+  refreshing: boolean;
+  refreshError: string | null;
+  onRefresh: () => void;
+  onlyGaps: boolean;
+  setOnlyGaps: (v: boolean) => void;
+  partName: (id: string) => string;
+  onMap: (d: Draft) => void;
+}) {
+  if (!coverage) return null;
+  const { totals } = coverage;
+  const shown = coverage.listings.filter((l) => l.state !== "removed" && (!onlyGaps || l.combos.some((c) => c.status === "unmapped")));
+  const draftFor = (l: EtsyListingRow, c: CoverageOption | null): Draft => ({
+    etsyListingId: l.listingId,
+    listingTitle: l.title,
+    // One option: its value. Several properties: the first one's value; edit it to the one that decides the parts.
+    variationContains: c?.combo[0]?.value ?? null,
+    parts: c?.guess ? [{ partId: c.guess.partId, quantity: 1 }] : [],
+  });
+
+  return (
+    <section aria-label="Etsy listings" className="space-y-2.5 rounded-xl border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="font-semibold">Your Etsy listings</h2>
+          <p className="text-sm text-neutral-600 dark:text-neutral-400">
+            {coverage.syncedAt ? (
+              <>
+                {totals.options - totals.unmapped} of {totals.options} options across {totals.listings} listings are mapped
+                {totals.unmapped > 0 && <span className="font-medium text-amber-700 dark:text-amber-400"> · {totals.unmapped} not yet</span>}. Pulled from Etsy{" "}
+                {fmtDateTime(coverage.syncedAt)}; sync refreshes this every 6 hours.
+              </>
+            ) : (
+              "Not pulled from Etsy yet. It happens on the next sync, or refresh now."
+            )}
+          </p>
+        </div>
+        <Button size="sm" icon="refresh" onClick={onRefresh} disabled={refreshing}>
+          {refreshing ? "Refreshing…" : "Refresh from Etsy"}
+        </Button>
+      </div>
+      {refreshError && <p className="rounded-lg border border-red-200 bg-red-50 p-2 text-sm text-red-700">{refreshError}</p>}
+      {coverage.syncedAt && (
+        <label className="flex min-h-9 items-center gap-2 text-sm">
+          <input type="checkbox" checked={onlyGaps} onChange={(e) => setOnlyGaps(e.target.checked)} className="h-4 w-4" />
+          Only listings with unmapped options
+        </label>
+      )}
+      {coverage.syncedAt && shown.length === 0 && <p className="text-sm text-neutral-500">{onlyGaps ? "Every option on Etsy is mapped." : "No listings."}</p>}
+      <ul className="divide-y divide-neutral-100 dark:divide-neutral-800">
+        {shown.map((l) => {
+          const multi = l.combos.length > 1 && l.combos.every((c) => c.status === "unmapped");
+          return (
+            <li key={l.listingId} className="py-2.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <span className="font-medium">{l.title}</span>{" "}
+                  <span className="text-xs text-neutral-500">
+                    {l.url ? (
+                      <a href={l.url} target="_blank" rel="noreferrer" className="underline">
+                        #{l.listingId}
+                      </a>
+                    ) : (
+                      `#${l.listingId}`
+                    )}
+                    {l.state !== "active" && ` · ${l.state.replace("_", " ")}`}
+                    {l.digitalListing && " · digital download"}
+                    {` · ${l.sales} sold in ${coverage.salesDays} days`}
+                  </span>
+                </div>
+                {multi && (
+                  <Button size="sm" onClick={() => onMap(draftFor(l, null))}>
+                    Map all options the same
+                  </Button>
+                )}
+              </div>
+              <ul className="mt-1 space-y-1">
+                {l.combos.map((c) => (
+                  <li key={comboText(c.combo) || "-"} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                    <span className="min-w-0 flex-1">
+                      <span className={c.combo.length ? "" : "text-neutral-500"}>{comboText(c.combo) || "No options"}</span>
+                      {c.sales > 0 && <span className="text-xs text-neutral-500"> · {c.sales} sold</span>}
+                      <span className="block text-xs text-neutral-500">
+                        {c.status === "unmapped" ? (
+                          <span className="text-amber-700 dark:text-amber-400">
+                            Not mapped{c.guess ? ` · looks like ${c.guess.name}` : ""}
+                          </span>
+                        ) : c.status === "digital" ? (
+                          "→ digital / nothing to print"
+                        ) : (
+                          `→ ${c.parts.map((p) => `${p.quantity}× ${partName(p.partId)}`).join(", ")}`
+                        )}
+                      </span>
+                    </span>
+                    {c.status === "unmapped" && (
+                      <Button size="sm" variant="primary" onClick={() => onMap(draftFor(l, c))} aria-label={`Map ${l.title} ${comboText(c.combo)}`}>
+                        Map
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

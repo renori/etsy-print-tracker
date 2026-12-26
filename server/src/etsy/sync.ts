@@ -1,6 +1,7 @@
 import cron from "node-cron";
 import { db } from "../lib/db.js";
 import { etsyBudgetOk, etsyGet, etsyUsage, isEtsyConnected } from "./client.js";
+import { syncListings } from "./listings.js";
 import { loadMappings, parseLines, relinkOpenOrders, resolveLines, type OrderLine } from "../lib/orderLines.js";
 import { applyFinancials, applyRefunds, markDigitalOrders, refreshLabelEstimates, refsFromStoredLines, type SaleRefs } from "../lib/financials.js";
 import { rebuildQueue } from "../scheduler/queue.js";
@@ -541,7 +542,14 @@ async function runSync() {
   await shipLinkedReplacementsSoon(); // a linked replacement ships with its Etsy order
   await autoAdjustProcessing(); // automatic processing-time switching, if turned on
   await refreshElectricitySoon(); // orders completed on Etsy count toward this month's electricity
-  return { receipts, openOrders, shippedOnEtsy, digital: digital + digitalAfter, ledger, financials: { ...financials, labelsEstimated, shipInfoFilled, refundsApplied } };
+  let listings: Awaited<ReturnType<typeof syncListings>> | { error: string };
+  try {
+    listings = await syncListings(); // the shop's listings and options for the Listing Map, every 6 hours
+  } catch (err) {
+    listings = { error: err instanceof Error ? err.message : String(err) };
+    console.error("[etsy-sync] listings failed:", err);
+  }
+  return { receipts, openOrders, shippedOnEtsy, digital: digital + digitalAfter, ledger, listings, financials: { ...financials, labelsEstimated, shipInfoFilled, refundsApplied } };
 }
 
 export function startEtsySyncJob() {
