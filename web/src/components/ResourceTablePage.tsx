@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { DataTable, type Column } from "./DataTable";
 import { Modal } from "./Modal";
-import { FieldForm, type FieldConfig } from "./FieldForm";
+import { FieldForm, type Derive, type FieldConfig } from "./FieldForm";
 import { Button, PageHeader } from "./ui";
 import { useConfirm } from "./ConfirmDialog";
 
@@ -22,6 +22,7 @@ export function ResourceTablePage<T extends { id: string }>({
   actions,
   itemLabel,
   startAdding = false,
+  derive,
 }: {
   title: string;
   description?: string;
@@ -35,6 +36,8 @@ export function ResourceTablePage<T extends { id: string }>({
   itemLabel?: string;
   /** Open the Add form right away (e.g. from a dashboard shortcut). */
   startAdding?: boolean;
+  /** Fields worked out from others in the add/edit form. */
+  derive?: Derive;
 }) {
   const confirm = useConfirm();
   const { data, isLoading } = hooks.useList();
@@ -77,6 +80,7 @@ export function ResourceTablePage<T extends { id: string }>({
         <Modal title={`${editing === "new" ? "Add" : "Edit"} ${itemLabel ?? title}`} onClose={() => setEditing(null)}>
           <FieldForm
             fields={fields}
+            derive={derive}
             initial={editing === "new" ? undefined : (editing as unknown as Record<string, unknown>)}
             onSubmit={(values) => {
               if (editing === "new") create(values as Partial<T>);

@@ -21,6 +21,38 @@ export interface FieldConfig {
   suggestions?: Suggestion[];
 }
 
+/** A value worked out from the other fields. `auto` (default) fills the field while the user hasn't typed their own; false only offers it. */
+export interface Derived {
+  value: string;
+  hint?: string;
+  auto?: boolean;
+}
+export type Derive = (values: Record<string, unknown>) => Record<string, Derived | undefined>;
+
+const same = (a: unknown, b: string) => {
+  if (a === "" || a == null) return false;
+  const x = Number(a);
+  const y = Number(b);
+  return Number.isFinite(x) && Number.isFinite(y) ? Math.abs(x - y) < 0.0051 : String(a) === b;
+};
+
+/** Fills every auto field the user hasn't overridden; a few passes so totals follow their parts. */
+function applyDerived(values: Record<string, unknown>, derive: Derive | undefined, manual: Set<string>) {
+  if (!derive) return values;
+  let next = values;
+  for (let i = 0; i < 4; i++) {
+    const d = derive(next);
+    let changed = false;
+    for (const [k, v] of Object.entries(d)) {
+      if (!v || v.auto === false || manual.has(k) || same(next[k], v.value)) continue;
+      next = { ...next, [k]: v.value };
+      changed = true;
+    }
+    if (!changed) break;
+  }
+  return next;
+}
+
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** The calendar date as the user sees it, "YYYY-MM-DD". */
@@ -55,25 +87,43 @@ export function FieldForm({
   initial,
   onSubmit,
   submitLabel = "Save",
+  derive,
 }: {
   fields: FieldConfig[];
   initial?: Record<string, unknown>;
+  /** Values worked out from other fields: filled in automatically, or offered as suggestions. */
+  derive?: Derive;
   onSubmit: (values: Record<string, unknown>) => void;
   submitLabel?: string;
 }) {
   const formId = useId();
-  const [values, setValues] = useState<Record<string, unknown>>(() => {
+  // Fields holding the user's own value: never overwritten by `derive`. Saved values that
+  // already match the formula stay automatic, so they follow edits to their inputs.
+  const [init] = useState(() => {
     const v: Record<string, unknown> = {};
     for (const f of fields) {
       const raw = initial ? initial[f.key] : f.defaultValue;
       v[f.key] = toInputValue(f.type, raw);
     }
-    return v;
+    if (!derive) return { v, own: new Set<string>() };
+    const d = derive(v);
+    const own = new Set(Object.keys(d).filter((k) => d[k] && d[k]!.auto !== false && v[k] !== "" && !same(v[k], d[k]!.value)));
+    return { v: applyDerived(v, derive, own), own };
   });
+  const [manual, setManual] = useState<Set<string>>(init.own);
+  const [values, setValues] = useState<Record<string, unknown>>(init.v);
+  const derived = derive ? derive(values) : {};
 
-  function set(key: string, val: unknown) {
+  function set(key: string, val: unknown, typed = true) {
+    const own = new Set(manual);
+    if (typed && derived[key]) {
+      // Clearing a field hands it back to the formula.
+      if (val === "") own.delete(key);
+      else own.add(key);
+      setManual(own);
+    }
     setValues((prev) => {
-      const next = { ...prev, [key]: val };
+      let next: Record<string, unknown> = { ...prev, [key]: val };
       const match = fields.find((f) => f.key === key)?.suggestions?.find((s) => s.value === val);
       for (const [k, fill] of Object.entries(match?.fills ?? {})) {
         if (next[k] === "" || next[k] == null) {
@@ -81,9 +131,16 @@ export function FieldForm({
           next[k] = target ? toInputValue(target.type, fill) : fill;
         }
       }
+      next = applyDerived(next, derive, own);
       return next;
     });
   }
+  const takeSuggestion = (key: string) => {
+    const own = new Set(manual);
+    own.delete(key);
+    setManual(own);
+    setValues((prev) => applyDerived({ ...prev, [key]: derived[key]!.value }, derive, own));
+  };
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -135,6 +192,15 @@ export function FieldForm({
                 required={f.required}
               />
             )}
+            {derived[f.key] && (
+              <DerivedHint
+                d={derived[f.key]!}
+                matches={same(values[f.key], derived[f.key]!.value)}
+                auto={!manual.has(f.key) && derived[f.key]!.auto !== false}
+                onUse={() => takeSuggestion(f.key)}
+                label={f.label}
+              />
+            )}
             {listId && (
               <>
                 <datalist id={listId}>
@@ -174,5 +240,21 @@ export function FieldForm({
         </button>
       </div>
     </form>
+  );
+}
+
+function DerivedHint({ d, matches, auto, onUse, label }: { d: Derived; matches: boolean; auto: boolean; onUse: () => void; label: string }) {
+  if (matches || auto)
+    return d.hint ? <p className="mt-1 text-xs text-neutral-500">{auto && matches ? "Auto: " : ""}{d.hint}</p> : null;
+  return (
+    <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-neutral-500">
+      <span>
+        Suggested <span className="font-medium text-neutral-800 dark:text-neutral-200">{d.value}</span>
+        {d.hint ? ` (${d.hint})` : ""}
+      </span>
+      <button type="button" onClick={onUse} className="min-h-8 font-medium text-indigo-700 underline dark:text-indigo-400" aria-label={`Use suggested ${label.toLowerCase()}`}>
+        Use
+      </button>
+    </p>
   );
 }

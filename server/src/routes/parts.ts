@@ -4,7 +4,10 @@ import { db } from "../lib/db.js";
 import { rebuildQueue } from "../scheduler/queue.js";
 import { printedStockReport } from "../scheduler/queue.js";
 import { applyDepreciation } from "../lib/depreciation.js";
+import { partPricing } from "../lib/partPricing.js";
 
+// A blank optional cost in the form arrives as null: count it as $0.
+const zero = z.number().nullish().transform((v) => v ?? 0);
 const create = z.object({
   name: z.string().min(1),
   description: z.string().nullable().optional(),
@@ -12,21 +15,21 @@ const create = z.object({
   filamentGrams: z.number(),
   filamentPricePerKg: z.number(),
   filamentCost: z.number(),
-  electricityCost: z.number().default(0),
-  depreciation: z.number().default(0),
-  shippingBoxCost: z.number().default(0),
-  bagCost: z.number().default(0),
-  wrappingCost: z.number().default(0),
-  hardwareCost: z.number().default(0),
-  laborCost: z.number().default(0),
-  touchTimeMinutes: z.number().default(0),
+  electricityCost: zero,
+  depreciation: zero,
+  shippingBoxCost: zero,
+  bagCost: zero,
+  wrappingCost: zero,
+  hardwareCost: zero,
+  laborCost: zero,
+  touchTimeMinutes: zero,
   cost: z.number(),
   listPrice: z.number().nullable().optional(),
   margin: z.number().nullable().optional(),
   packageType: z.string().nullable().optional(),
   shipWeightOz: z.number().positive().nullable().optional(),
   printAhead: z.boolean().optional(),
-  onHand: z.number().int().default(0),
+  onHand: z.number().int().nullish().transform((v) => v ?? 0),
   active: z.boolean().default(true),
 });
 const update = create.partial();
@@ -35,6 +38,9 @@ export default async function partRoutes(app: FastifyInstance) {
   app.get("/parts", async () => db.part.findMany({ orderBy: { name: "asc" } }));
 
   app.get("/parts/stock", async () => printedStockReport());
+
+  // Typical rates for filling in a part's costs (learned from the catalog).
+  app.get("/parts/pricing", async () => partPricing());
 
   app.get("/parts/:id", async (req) => {
     const { id } = req.params as { id: string };
