@@ -384,7 +384,7 @@ function EtsyListings({
               <>
                 {totals.options - totals.unmapped} of {totals.options} options across {totals.listings} listings are mapped
                 {totals.unmapped > 0 && <span className="font-medium text-amber-700 dark:text-amber-400"> · {totals.unmapped} not yet</span>}. Pulled from Etsy{" "}
-                {fmtDateTime(coverage.syncedAt)}; sync refreshes this every 6 hours.
+                {fmtDateTime(coverage.syncedAt)}; sync refreshes this hourly.
               </>
             ) : (
               "Not pulled from Etsy yet. It happens on the next sync, or refresh now."

@@ -22,6 +22,7 @@ import { Ledger } from "./pages/Ledger";
 import { EtsyConnection } from "./pages/EtsyConnection";
 import { ImportSheet } from "./pages/ImportSheet";
 import { Boxes } from "./pages/Boxes";
+import { EtsyStock } from "./pages/EtsyStock";
 
 export default function App() {
   return (
@@ -33,6 +34,7 @@ export default function App() {
         <Route path="completed" element={<CompletedOrders />} />
         <Route path="stock" element={<PrintedStock />} />
         <Route path="boxes" element={<Boxes />} />
+        <Route path="etsy-stock" element={<EtsyStock />} />
         <Route path="parts" element={<Parts />} />
         <Route path="listing-map" element={<ListingMap />} />
         <Route path="plate-recipes" element={<PlateRecipes />} />

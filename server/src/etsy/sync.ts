@@ -544,7 +544,7 @@ async function runSync() {
   await refreshElectricitySoon(); // orders completed on Etsy count toward this month's electricity
   let listings: Awaited<ReturnType<typeof syncListings>> | { error: string };
   try {
-    listings = await syncListings(); // the shop's listings and options for the Listing Map, every 6 hours
+    listings = await syncListings(); // the shop's listings and options for the Listing Map and Etsy Stock, hourly
   } catch (err) {
     listings = { error: err instanceof Error ? err.message : String(err) };
     console.error("[etsy-sync] listings failed:", err);

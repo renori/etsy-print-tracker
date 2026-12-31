@@ -177,3 +177,17 @@ export async function etsyPut<T>(path: string, body: Record<string, string | num
   if (!res.ok) throw new EtsyError(`Etsy API ${path} failed: ${res.status} ${await res.text()}`);
   return res.json() as Promise<T>;
 }
+
+/** PUT a JSON body (Etsy's inventory endpoint takes JSON, unlike the form-encoded writes). */
+export async function etsyPutJson<T>(path: string, body: unknown): Promise<T> {
+  const token = await validAccessToken();
+  const res = await etsyFetch(`${API_BASE}${path}`, {
+    method: "PUT",
+    headers: { "x-api-key": apiKeyHeader(), Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (res.status === 401 || res.status === 403)
+    throw new EtsyError("Etsy didn't allow this change. Reconnect Etsy (Etsy Connection page) and approve editing listings.");
+  if (!res.ok) throw new EtsyError(`Etsy API ${path} failed: ${res.status} ${await res.text()}`);
+  return res.json() as Promise<T>;
+}

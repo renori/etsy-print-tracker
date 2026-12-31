@@ -269,6 +269,7 @@ export interface Summary {
     toPrint: { name: string; count: number }[];
     boxAlerts: { name: string; onHand: number; need: number; reorderAt: number | null; short: boolean; low: boolean }[];
     /** Boxes/supplies to reorder within 2 days at the current burn rate. */
+    etsyStock?: { sellingOut: number; surges: number; suggestions: number; sellingOutNames: string[] } | null;
     supplyAlerts?: { name: string; unit: string; kind: "box" | "supply"; onHand: number; runsOutOn: string | null; orderBy: string | null }[];
   };
   money: Record<"thisMonth" | "lastMonth", { count: number; gross: number; net: number; expenses: number }> & {

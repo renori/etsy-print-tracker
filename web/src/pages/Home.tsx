@@ -105,6 +105,19 @@ function alertsFrom(s: Summary, etsy?: EtsyStatus): Alert[] {
       to: "/boxes",
     });
   }
+  const es = s.stock.etsyStock;
+  if (es && (es.sellingOut || es.suggestions || es.surges))
+    out.push({
+      tone: "warning",
+      icon: "receipt",
+      title: es.sellingOut
+        ? `${es.sellingOut} Etsy option${es.sellingOut === 1 ? "" : "s"} selling out within 3 days`
+        : es.surges
+          ? `Sales surge on ${es.surges} Etsy option${es.surges === 1 ? "" : "s"}`
+          : `${es.suggestions} Etsy quantit${es.suggestions === 1 ? "y" : "ies"} to update`,
+      detail: es.sellingOutNames.length ? es.sellingOutNames.join(" · ") : `${es.suggestions} suggested change${es.suggestions === 1 ? "" : "s"}`,
+      to: "/etsy-stock",
+    });
   for (const r of s.stock.supplyAlerts ?? []) {
     out.push({
       tone: "warning",

@@ -12,6 +12,7 @@ import plateRecipeRoutes from "./routes/plateRecipes.js";
 import blackoutRoutes from "./routes/blackout.js";
 import queueRoutes from "./routes/queue.js";
 import listingMappingRoutes from "./routes/listingMappings.js";
+import etsyStockRoutes from "./routes/etsyStock.js";
 import orderRoutes from "./routes/orders.js";
 import replacementRoutes from "./routes/replacements.js";
 import expenseRoutes from "./routes/expenses.js";
@@ -73,6 +74,7 @@ await app.register(
     await api.register(blackoutRoutes);
     await api.register(queueRoutes);
     await api.register(listingMappingRoutes);
+    await api.register(etsyStockRoutes);
     await api.register(orderRoutes);
     await api.register(replacementRoutes);
     await api.register(expenseRoutes);

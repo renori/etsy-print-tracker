@@ -8,7 +8,7 @@ import { getLastSync, syncNow } from "./sync.js";
 const TOKEN_URL = "https://api.etsy.com/v3/public/oauth/token";
 const AUTHORIZE_URL = "https://www.etsy.com/oauth/connect";
 // shops_w: lets the tracker change processing times on a processing profile (Processing Time page).
-const SCOPES = "transactions_r listings_r shops_r shops_w";
+export const SCOPES = "transactions_r listings_r listings_w shops_r shops_w";
 
 // Short-lived; the OAuth dance completes within minutes, so in-memory is fine
 // for a single-instance NAS deployment.
@@ -75,8 +75,10 @@ export default async function etsyRoutes(app: FastifyInstance) {
         accessToken: json.access_token,
         refreshToken: json.refresh_token,
         tokenExpiresAt: new Date(Date.now() + json.expires_in * 1000),
+        scopes: SCOPES,
       },
       update: {
+        scopes: SCOPES,
         accessToken: json.access_token,
         refreshToken: json.refresh_token,
         tokenExpiresAt: new Date(Date.now() + json.expires_in * 1000),

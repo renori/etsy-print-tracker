@@ -1,3 +1,4 @@
+import { stockReport } from "../etsy/stock.js";
 import type { FastifyInstance } from "fastify";
 import { db } from "../lib/db.js";
 import { ORDER_STATUS } from "../lib/constants.js";
@@ -151,6 +152,7 @@ export default async function summaryRoutes(app: FastifyInstance) {
         toPrint: stock.filter((s) => s.stillToPrint > 0).map((s) => ({ name: s.part.name, count: s.stillToPrint })),
         boxAlerts,
         supplyAlerts,
+        etsyStock: await etsyStockAlerts(),
       },
       money: {
         thisMonth: { ...totals(shipped.filter((o) => inRange(o.shippedAt, monthStart))), expenses: exp(monthStart) },
@@ -175,4 +177,21 @@ export default async function summaryRoutes(app: FastifyInstance) {
       etsy: { connected: etsyConnected, lastLedgerAt: lastLedger?.createdAt ?? null },
     };
   });
+}
+
+/** Etsy listings about to sell out or needing a quantity change (Etsy Stock). Never breaks the summary. */
+async function etsyStockAlerts() {
+  try {
+    const r = await stockReport();
+    if (!r.readAt) return null;
+    return {
+      ...r.alerts,
+      sellingOutNames: r.options
+        .filter((o) => o.rule !== "digital" && o.current != null && (o.current === 0 || (o.daysLeft != null && o.daysLeft < 3)))
+        .slice(0, 4)
+        .map((o) => `${o.title.slice(0, 40)}${o.combo.length ? ` (${o.label})` : ""}`),
+    };
+  } catch {
+    return null;
+  }
 }

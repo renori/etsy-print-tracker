@@ -34,6 +34,10 @@ model Part {
   active          Boolean  @default(true)
   /// Include in What to Print suggestions (false = still sold/printed for orders, just never suggested ahead).
   printAhead      Boolean  @default(true)
+  /// Etsy Stock rule: "buffer" (keep days of sales listed; you print on demand) or "capped" (never list more than weeklyPrintHours allows).
+  stockRule       String   @default("buffer")
+  /// For capped parts: print hours a week you'll give this part, shared by every listing that uses it.
+  weeklyPrintHours Float?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
@@ -378,6 +382,8 @@ model EtsyCredentials {
   accessToken   String?
   refreshToken  String?
   tokenExpiresAt DateTime?
+  /// Permissions asked for at the last connect (blank = before this was kept).
+  scopes        String?
 }
 
 /// Settings for back-calculating printer electricity as COGS (singleton).
@@ -453,5 +459,37 @@ model EtsyListing {
   options       String   @default("[]")
   /// JSON [[{ name, value }]]: every option combination a buyer can pick (one empty combo = no variations).
   combos        String   @default("[[]]")
+  /// JSON number[] aligned with combos: Etsy's quantity for each option when last read.
+  quantities    String   @default("[]")
+  /// Etsy keeps a separate quantity per option (false = one shared number).
+  quantityPerOption Boolean @default(false)
+  /// Only alert for this listing; never suggest quantities.
+  stockWatchOnly Boolean @default(false)
   syncedAt      DateTime @default(now())
+}
+
+/// Etsy Stock settings for buffer parts.
+model EtsyStockSettings {
+  id          Int    @id @default(1)
+  /// Days of sales to keep listed.
+  bufferDays  Int    @default(7)
+  /// Never suggest fewer than this for a buffer option.
+  minQty      Int    @default(5)
+  /// Pace multiplier for surges (faster of 7- and 30-day pace × this).
+  surgeFactor Float  @default(1.5)
+  /// Top a buffer option up once it falls below this share of its target.
+  topUpAt     Float  @default(0.5)
+}
+
+/// Every quantity the tracker set on Etsy.
+model EtsyStockChange {
+  id         String   @id @default(cuid())
+  at         DateTime @default(now())
+  listingId  String
+  title      String
+  option     String
+  fromQty    Int?
+  toQty      Int
+  ok         Boolean
+  error      String?
 }

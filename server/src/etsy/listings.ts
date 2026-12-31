@@ -11,11 +11,12 @@ interface PropertyValue {
 interface InventoryProduct {
   product_id?: number;
   is_deleted?: boolean;
-  offerings?: { is_enabled?: boolean; is_deleted?: boolean }[];
+  offerings?: { is_enabled?: boolean; is_deleted?: boolean; quantity?: number }[];
   property_values?: PropertyValue[];
 }
 interface Inventory {
   products?: InventoryProduct[];
+  quantity_on_property?: number[];
 }
 interface EtsyListingApi {
   listing_id: number;
@@ -54,6 +55,20 @@ export function combosOf(inv: Inventory | null | undefined): Combo[] {
   return seen.size ? [...seen.values()] : [[]];
 }
 
+/** Etsy's quantity for each combo (aligned with combosOf), from the first live offering. */
+export function quantitiesOf(inv: Inventory | null | undefined, combos: Combo[]): (number | null)[] {
+  const byKey = new Map<string, number>();
+  for (const p of inv?.products ?? []) {
+    if (p.is_deleted) continue;
+    const combo = (p.property_values ?? [])
+      .filter((v) => v.property_name && v.values?.length)
+      .map((v) => ({ name: decode(v.property_name!), value: decode(v.values!.join(", ")) }));
+    const offer = (p.offerings ?? []).find((o) => !o.is_deleted && o.is_enabled !== false);
+    if (offer?.quantity != null) byKey.set(JSON.stringify(combo), offer.quantity);
+  }
+  return combos.map((c) => byKey.get(JSON.stringify(c)) ?? null);
+}
+
 export function optionsOf(combos: Combo[]): Option[] {
   const out: Option[] = [];
   for (const c of combos)
@@ -65,12 +80,13 @@ export function optionsOf(combos: Combo[]): Option[] {
 }
 
 const STATES = ["active", "inactive", "sold_out", "expired", "draft"];
-const EVERY_MS = 6 * 60 * 60 * 1000;
+// Hourly, so Etsy Stock sees quantities fall in good time (one or two requests).
+const EVERY_MS = 60 * 60 * 1000;
 let lastRun = 0;
 
 /**
  * Pulls every listing in the shop with its variation options (Etsy's inventory)
- * into EtsyListing. Scheduled syncs do this at most every 6 hours; the Listing
+ * into EtsyListing. Scheduled syncs do this at most hourly; the Listing
  * Map's refresh forces it. Mapping titles follow renamed listings.
  */
 export async function syncListings(force = false) {
@@ -120,7 +136,17 @@ export async function syncListings(force = false) {
     const combos = combosOf(inv);
     const id = String(l.listing_id);
     const title = decode(l.title);
-    const data = { title, state: l.state, url: l.url ?? null, listingType: l.listing_type ?? null, options: JSON.stringify(optionsOf(combos)), combos: JSON.stringify(combos), syncedAt: now };
+    const data = {
+      title,
+      state: l.state,
+      url: l.url ?? null,
+      listingType: l.listing_type ?? null,
+      options: JSON.stringify(optionsOf(combos)),
+      combos: JSON.stringify(combos),
+      quantities: JSON.stringify(quantitiesOf(inv, combos)),
+      quantityPerOption: (inv?.quantity_on_property?.length ?? 0) > 0,
+      syncedAt: now,
+    };
     await db.etsyListing.upsert({ where: { listingId: id }, create: { listingId: id, ...data }, update: data });
     const r = await db.listingMapping.updateMany({ where: { etsyListingId: id, listingTitle: { not: title } }, data: { listingTitle: title } });
     titlesUpdated += r.count;
@@ -132,7 +158,7 @@ export async function syncListings(force = false) {
 }
 
 const SALES_DAYS = 90;
-const comboMatches = (combo: Combo, line: OrderLine) =>
+export const comboMatches = (combo: Combo, line: OrderLine) =>
   combo.every((c) => line.variations.some((v) => v.name.toLowerCase() === c.name.toLowerCase() && v.value.toLowerCase() === c.value.toLowerCase()));
 
 /**
