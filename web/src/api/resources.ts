@@ -194,6 +194,10 @@ export function useEtsyStatus() {
 
 export interface EtsyStatus {
   connected: boolean;
+  /** Permissions the current connection doesn't have yet (e.g. listings_w for Etsy Stock). */
+  missingPermissions?: string[];
+  /** Host Etsy redirects back to after approving, e.g. "localhost:9999". */
+  redirectHost?: string | null;
   /** Most recent sync (the every-15-minutes one or "Sync now") and when one last worked. */
   lastSync: {
     at: string;

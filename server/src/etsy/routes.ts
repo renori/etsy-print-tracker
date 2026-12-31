@@ -15,7 +15,25 @@ export const SCOPES = "transactions_r listings_r listings_w shops_r shops_w";
 const pendingStates = new Map<string, string>();
 
 export default async function etsyRoutes(app: FastifyInstance) {
-  app.get("/etsy/status", async () => ({ connected: await isEtsyConnected(), lastSync: getLastSync() }));
+  app.get("/etsy/status", async () => {
+    const creds = await db.etsyCredentials.findUnique({ where: { id: 1 } });
+    // Connections made before permissions were saved had these.
+    const granted = (creds?.scopes ?? "transactions_r listings_r shops_r shops_w").split(" ");
+    return {
+      connected: await isEtsyConnected(),
+      lastSync: getLastSync(),
+      // Permissions this version asks for that the stored connection predates (reconnect to grant them).
+      missingPermissions: creds?.accessToken ? SCOPES.split(" ").filter((x) => !granted.includes(x)) : [],
+      // Etsy sends the browser back here after approving; "localhost" only loads on the NAS itself.
+      redirectHost: (() => {
+        try {
+          return new URL(process.env.ETSY_REDIRECT_URI ?? "").host;
+        } catch {
+          return null;
+        }
+      })(),
+    };
+  });
 
   app.get("/etsy/connect", async (req, reply) => {
     const keystring = process.env.ETSY_API_KEYSTRING;
@@ -43,10 +61,7 @@ export default async function etsyRoutes(app: FastifyInstance) {
   app.get("/etsy/callback", async (req, reply) => {
     const q = z.object({ code: z.string(), state: z.string() }).parse(req.query);
     const verifier = pendingStates.get(q.state);
-    if (!verifier) {
-      reply.code(400);
-      return { error: "Unknown or expired OAuth state — try /etsy/connect again" };
-    }
+    if (!verifier) return reply.redirect(`/etsy?error=${encodeURIComponent("That approval link expired (or the tracker restarted in between). Tap Reconnect Etsy and try again.")}`);
     pendingStates.delete(q.state);
 
     const keystring = process.env.ETSY_API_KEYSTRING!;
@@ -62,10 +77,7 @@ export default async function etsyRoutes(app: FastifyInstance) {
         code_verifier: verifier,
       }),
     });
-    if (!res.ok) {
-      reply.code(502);
-      return { error: `Etsy token exchange failed: ${res.status} ${await res.text()}` };
-    }
+    if (!res.ok) return reply.redirect(`/etsy?error=${encodeURIComponent(`Etsy didn't accept the approval (${res.status}). Tap Reconnect Etsy and try again.`)}`);
     const json = (await res.json()) as { access_token: string; refresh_token: string; expires_in: number };
 
     await db.etsyCredentials.upsert({
@@ -85,7 +97,8 @@ export default async function etsyRoutes(app: FastifyInstance) {
       },
     });
 
-    return { connected: true };
+    // Back to the app, not a bare JSON page.
+    return reply.redirect("/etsy?connected=1");
   });
 
   app.post("/etsy/sync-now", async () => syncNow("manual"));
