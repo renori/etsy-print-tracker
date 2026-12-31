@@ -187,7 +187,7 @@ async function etsyStockAlerts() {
     return {
       ...r.alerts,
       sellingOutNames: r.options
-        .filter((o) => o.rule !== "digital" && o.current != null && (o.current === 0 || (o.daysLeft != null && o.daysLeft < 3)))
+        .filter((o) => o.rule !== "digital" && o.rule !== "retired" && o.current != null && (o.current === 0 || (o.daysLeft != null && o.daysLeft < 3)))
         .slice(0, 4)
         .map((o) => `${shortTitle(o.title)}${o.combo.length ? ` (${o.label})` : ""}`),
     };

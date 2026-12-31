@@ -124,7 +124,9 @@ export async function stockReport(now = new Date()) {
     });
 
   // ---- capped parts: weekly room, shared out between the options that use it ----
-  const cappedParts = stock.filter((s) => s.part.stockRule === "capped");
+  // Parts switched off in the Parts Catalog: listings still using them aren't stocked.
+  const inactive = new Map((await db.part.findMany({ where: { active: false }, select: { id: true, name: true } })).map((p) => [p.id, p.name]));
+  const cappedParts = stock.filter((s) => s.part.stockRule === "capped" && s.part.active);
   const pools = cappedParts.map((s) => {
     const hours = s.part.weeklyPrintHours ?? null;
     const perWeek = hours != null && s.part.printMinutes > 0 ? Math.floor((hours * 60) / s.part.printMinutes) : null;
@@ -169,7 +171,7 @@ export async function stockReport(now = new Date()) {
 
   const rows = options.map((o) => {
     let target: number | null = null;
-    let rule: "buffer" | "capped" | "unmapped" | "digital" = "buffer";
+    let rule: "buffer" | "capped" | "unmapped" | "digital" | "retired" = "buffer";
     let why = "";
     let limitedBy: string | null = null;
     if (!o.parts) {
@@ -178,6 +180,12 @@ export async function stockReport(now = new Date()) {
     } else if (!o.parts.length) {
       rule = "digital";
       why = "Nothing to print.";
+    } else if (o.parts.some((p) => inactive.has(p.partId))) {
+      rule = "retired";
+      const names = o.parts.filter((p) => inactive.has(p.partId)).map((p) => inactive.get(p.partId));
+      why = `Uses ${names.join(" and ")}, which is inactive in the Parts Catalog, so nothing is suggested.${
+        o.current ? " Buyers can still order it on Etsy: deactivate the listing there, set this to 0, or re-map it in the Listing Map if it's now made from another part." : ""
+      }`;
     } else {
       const capped = o.parts.filter((p) => poolById.has(p.partId));
       if (capped.length) {
@@ -234,7 +242,7 @@ export async function stockReport(now = new Date()) {
     }
   }
 
-  const soon = rows.filter((r) => r.current != null && r.rule !== "digital" && (r.current === 0 || (r.daysLeft != null && r.daysLeft < 3)));
+  const soon = rows.filter((r) => r.current != null && r.rule !== "digital" && r.rule !== "retired" && (r.current === 0 || (r.daysLeft != null && r.daysLeft < 3)));
   return {
     settings,
     canEdit: !!creds?.accessToken && !!creds.scopes?.split(" ").includes("listings_w"),
@@ -242,7 +250,7 @@ export async function stockReport(now = new Date()) {
     readAt: listings.reduce<Date | null>((d, l) => (!d || l.syncedAt < d ? l.syncedAt : d), null)?.toISOString() ?? null,
     pools: pools.map(({ shares, ...p }) => p),
     bufferParts: stock
-      .filter((s) => s.part.stockRule !== "capped" && rows.some((r) => r.parts?.some((p) => p.partId === s.part.id)))
+      .filter((s) => s.part.stockRule !== "capped" && s.part.active && rows.some((r) => r.parts?.some((p) => p.partId === s.part.id)))
       .map((s) => ({ partId: s.part.id, name: s.part.name })),
     options: rows,
     alerts: {

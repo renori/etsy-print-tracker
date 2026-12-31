@@ -24,7 +24,7 @@ interface OptionRow {
   etsyQty: number | null;
   current: number | null;
   daysLeft: number | null;
-  rule: "buffer" | "capped" | "unmapped" | "digital";
+  rule: "buffer" | "capped" | "unmapped" | "digital" | "retired";
   target: number | null;
   why: string;
   limitedBy: string | null;
@@ -105,7 +105,8 @@ export function EtsyStock() {
     );
 
   const listings = [...new Set(r.options.map((o) => o.listingId))].map((id) => r.options.filter((o) => o.listingId === id));
-  const needsLook = (o: OptionRow) => o.suggest != null || o.surge || (o.current != null && o.rule !== "digital" && (o.current === 0 || (o.daysLeft != null && o.daysLeft < 3)));
+  const needsLook = (o: OptionRow) =>
+    o.suggest != null || o.surge || (o.rule === "retired" && !!o.current) || (o.current != null && o.rule !== "digital" && o.rule !== "retired" && (o.current === 0 || (o.daysLeft != null && o.daysLeft < 3)));
   const shown = showAll ? listings : listings.filter((l) => l.some(needsLook));
   const changesFor = (opts: OptionRow[]) => opts.filter((o) => o.suggest != null).map((o) => ({ combo: o.combo, quantity: o.suggest! }));
 
@@ -283,14 +284,14 @@ function Stat({ label, value, warn }: { label: string; value: number; warn: bool
 
 function OptionLine({ o, canEdit, busy, onSet }: { o: OptionRow; canEdit: boolean; busy: boolean; onSet: (q: number) => void }) {
   const [custom, setCustom] = useState("");
-  const low = o.current != null && o.rule !== "digital" && (o.current === 0 || (o.daysLeft != null && o.daysLeft < 3));
+  const low = o.current != null && o.rule !== "digital" && o.rule !== "retired" && (o.current === 0 || (o.daysLeft != null && o.daysLeft < 3));
   return (
     <li className="rounded-lg border border-neutral-200 p-2.5 text-sm dark:border-neutral-800">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 flex-1">
           <span className="font-medium">{o.label}</span>
           <span className={`ml-2 rounded-full px-2 py-0.5 text-xs ${o.rule === "capped" ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200" : "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"}`}>
-            {o.rule === "capped" ? "Capped" : o.rule === "buffer" ? "Buffer" : o.rule === "digital" ? "Digital" : "Unmapped"}
+            {o.rule === "capped" ? "Capped" : o.rule === "buffer" ? "Buffer" : o.rule === "digital" ? "Digital" : o.rule === "retired" ? "Inactive part" : "Unmapped"}
           </span>
           {o.surge && <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">Surge today</span>}
         </div>
