@@ -43,6 +43,7 @@ interface Coverage {
   totals: { listings: number; options: number; unmapped: number };
   listings: EtsyListingRow[];
   stale: { mappingId: string; reason: "notOnEtsy" | "matchesNoOption" | "noOptions" }[];
+  hidden?: { listingId: string; title: string; state: string }[];
 }
 
 const comboText = (c: Combo) => c.map((v) => v.value).join(" / ");
@@ -79,6 +80,13 @@ export function ListingMap() {
   const { data: partList } = partsApi.useList();
   const partName = (id: string) => partList?.find((p) => p.id === id)?.name ?? "part";
   const [onlyGaps, setOnlyGaps] = useState(true);
+  const hideListing = useMutation({
+    mutationFn: ({ id, hidden }: { id: string; hidden: boolean }) => api.put<Coverage>(`/listing-mappings/etsy-listings/${id}`, { hidden }),
+    onSuccess: (d) => {
+      qc.setQueryData(["listing-mappings", "etsy-listings"], d);
+      qc.invalidateQueries({ queryKey: ["etsy-stock"] });
+    },
+  });
   const staleById = new Map((coverage?.stale ?? []).map((x) => [x.mappingId, x.reason]));
   const [editing, setEditing] = useState<Draft | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -186,6 +194,7 @@ export function ListingMap() {
         setOnlyGaps={setOnlyGaps}
         partName={partName}
         onMap={setEditing}
+        onHide={(id, hidden) => hideListing.mutate({ id, hidden })}
       />
 
       {isLoading ? (
@@ -353,6 +362,7 @@ function EtsyListings({
   setOnlyGaps,
   partName,
   onMap,
+  onHide,
 }: {
   coverage: Coverage | undefined;
   refreshing: boolean;
@@ -362,8 +372,11 @@ function EtsyListings({
   setOnlyGaps: (v: boolean) => void;
   partName: (id: string) => string;
   onMap: (d: Draft) => void;
+  onHide: (listingId: string, hidden: boolean) => void;
 }) {
+  const [showHidden, setShowHidden] = useState(false);
   if (!coverage) return null;
+  const hidden = coverage.hidden ?? [];
   const { totals } = coverage;
   const shown = coverage.listings.filter((l) => l.state !== "removed" && (!onlyGaps || l.combos.some((c) => c.status === "unmapped")));
   const draftFor = (l: EtsyListingRow, c: CoverageOption | null): Draft => ({
@@ -424,11 +437,16 @@ function EtsyListings({
                     {` · ${l.sales} sold in ${coverage.salesDays} days`}
                   </span>
                 </div>
-                {multi && (
-                  <Button size="sm" onClick={() => onMap(draftFor(l, null))}>
-                    Map all options the same
+                <div className="flex flex-wrap gap-2">
+                  {multi && (
+                    <Button size="sm" onClick={() => onMap(draftFor(l, null))}>
+                      Map all options the same
+                    </Button>
+                  )}
+                  <Button size="sm" variant="ghost" onClick={() => onHide(l.listingId, true)} aria-label={`Hide ${l.title}`}>
+                    Hide
                   </Button>
-                )}
+                </div>
               </div>
               <ul className="mt-1 space-y-1">
                 {l.combos.map((c) => (
@@ -460,6 +478,27 @@ function EtsyListings({
           );
         })}
       </ul>
+      {hidden.length > 0 && (
+        <div className="border-t border-neutral-100 pt-2 text-sm dark:border-neutral-800">
+          <button type="button" className="min-h-9 text-neutral-600 underline dark:text-neutral-400" onClick={() => setShowHidden(!showHidden)} aria-expanded={showHidden}>
+            {hidden.length} hidden listing{hidden.length === 1 ? "" : "s"} (one-offs, custom orders)
+          </button>
+          {showHidden && (
+            <ul className="mt-1 space-y-1">
+              {hidden.map((h) => (
+                <li key={h.listingId} className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 flex-1">
+                    {h.title} <span className="text-xs text-neutral-500">#{h.listingId}{h.state !== "active" ? ` · ${h.state.replace("_", " ")}` : ""}</span>
+                  </span>
+                  <Button size="sm" onClick={() => onHide(h.listingId, false)}>
+                    Show again
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </section>
   );
 }

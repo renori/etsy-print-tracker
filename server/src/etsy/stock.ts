@@ -74,7 +74,7 @@ export function allocate(room: number, users: Usage[]): Map<string, number> {
 export async function stockReport(now = new Date()) {
   const [settings, listings, mappings, stock, orders, creds, history] = await Promise.all([
     stockSettings(),
-    db.etsyListing.findMany({ where: { state: { in: ["active", "sold_out"] } } }),
+    db.etsyListing.findMany({ where: { state: { in: ["active", "sold_out"] }, hidden: false } }),
     loadMappings(),
     printedStockReport(),
     db.order.findMany({ where: { orderedAt: { gte: new Date(now.getTime() - 30 * DAY) }, etsyLines: { not: null } }, select: { orderedAt: true, etsyLines: true } }),

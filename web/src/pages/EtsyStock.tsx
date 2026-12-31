@@ -92,6 +92,13 @@ export function EtsyStock() {
     },
   });
   const watch = useMutation({ mutationFn: ({ id, on }: { id: string; on: boolean }) => api.put<Report>(`/etsy-stock/listings/${id}`, { watchOnly: on }), onSuccess: set });
+  const hide = useMutation({
+    mutationFn: (id: string) => api.put<Report>(`/etsy-stock/listings/${id}`, { hidden: true }),
+    onSuccess: (d) => {
+      set(d);
+      qc.invalidateQueries({ queryKey: ["listing-mappings"] });
+    },
+  });
 
   if (isLoading || !r) return <p className="py-16 text-center text-neutral-500">Loading…</p>;
   if (!r.readAt)
@@ -186,6 +193,17 @@ export function EtsyStock() {
                         <input type="checkbox" checked={l.watchOnly} onChange={(e) => watch.mutate({ id: l.listingId, on: e.target.checked })} />
                         Watch only
                       </label>
+                      <button
+                        type="button"
+                        className="ml-2 underline"
+                        aria-label={`Hide ${l.title}`}
+                        onClick={async () => {
+                          if (await confirm({ message: `Hide "${l.title}" from Etsy Stock and the Listing Map? For one-off or custom listings. You can bring it back from the Listing Map.`, confirmLabel: "Hide" }))
+                            hide.mutate(l.listingId);
+                        }}
+                      >
+                        Hide
+                      </button>
                     </div>
                   </div>
                   {changes.length > 1 && r.canEdit && (

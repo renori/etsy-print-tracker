@@ -33,8 +33,8 @@ export default async function etsyStockRoutes(app: FastifyInstance) {
 
   app.put("/etsy-stock/listings/:id", async (req) => {
     const { id } = req.params as { id: string };
-    const { watchOnly } = z.object({ watchOnly: z.boolean() }).parse(req.body);
-    await db.etsyListing.update({ where: { listingId: id }, data: { stockWatchOnly: watchOnly } });
+    const { watchOnly, hidden } = z.object({ watchOnly: z.boolean(), hidden: z.boolean() }).partial().parse(req.body);
+    await db.etsyListing.update({ where: { listingId: id }, data: { stockWatchOnly: watchOnly, hidden } });
     return stockReport();
   });
 

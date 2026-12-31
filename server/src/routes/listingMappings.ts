@@ -44,6 +44,13 @@ export default async function listingMappingRoutes(app: FastifyInstance) {
 
   // The shop's listings and options (pulled from Etsy during sync) and how each is mapped.
   app.get("/listing-mappings/etsy-listings", async () => listingCoverage());
+  // Hide a one-off listing (custom order) from the coverage list and Etsy Stock, or bring it back.
+  app.put("/listing-mappings/etsy-listings/:id", async (req) => {
+    const { id } = req.params as { id: string };
+    const { hidden } = z.object({ hidden: z.boolean() }).parse(req.body);
+    await db.etsyListing.update({ where: { listingId: id }, data: { hidden } });
+    return listingCoverage();
+  });
   app.post("/listing-mappings/etsy-listings/refresh", async () => {
     if (!(await isEtsyConnected())) throw Object.assign(new Error("Connect Etsy first (Settings)."), { statusCode: 409 });
     const result = await syncListings(true);

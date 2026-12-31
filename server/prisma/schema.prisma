@@ -465,6 +465,8 @@ model EtsyListing {
   quantityPerOption Boolean @default(false)
   /// Only alert for this listing; never suggest quantities.
   stockWatchOnly Boolean @default(false)
+  /// One-off or retired listing (e.g. a custom order): left out of Etsy Stock and the Listing Map's coverage.
+  hidden        Boolean  @default(false)
   syncedAt      DateTime @default(now())
 }
 

@@ -176,9 +176,10 @@ export async function listingCoverage() {
   ]);
   const lines = orders.flatMap((o) => parseLines(o.etsyLines));
   const mappedIds = new Set(mappings.map((m) => m.etsyListingId));
+  const hiddenIds = new Set(listings.filter((l) => l.hidden).map((l) => l.listingId));
 
   const rows = listings
-    .filter((l) => l.state !== "removed" || mappedIds.has(l.listingId))
+    .filter((l) => !l.hidden && (l.state !== "removed" || mappedIds.has(l.listingId)))
     .map((l) => {
       const combos: Combo[] = JSON.parse(l.combos);
       const sold = lines.filter((x) => x.listingId === l.listingId);
@@ -216,7 +217,7 @@ export async function listingCoverage() {
 
   const byId = new Map(rows.map((r) => [r.listingId, r]));
   const stale = listings.length
-    ? mappings.flatMap((m): { mappingId: string; reason: "notOnEtsy" | "matchesNoOption" | "noOptions" }[] => {
+    ? mappings.filter((m) => !hiddenIds.has(m.etsyListingId)).flatMap((m): { mappingId: string; reason: "notOnEtsy" | "matchesNoOption" | "noOptions" }[] => {
         const l = byId.get(m.etsyListingId);
         if (!l || l.state === "removed") return [{ mappingId: m.id, reason: "notOnEtsy" }];
         if (m.variationContains && !l.combos.some((c) => c.mappingId === m.id))
@@ -233,6 +234,7 @@ export async function listingCoverage() {
     totals: { listings: rows.filter((r) => r.state !== "removed").length, options: all.length, unmapped: all.filter((c) => c.status === "unmapped").length },
     listings: rows,
     stale,
+    hidden: listings.filter((l) => l.hidden).map((l) => ({ listingId: l.listingId, title: l.title, state: l.state })),
   };
 }
 
