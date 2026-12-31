@@ -210,45 +210,44 @@ export function EtsyStock() {
           Capped parts share their weekly print hours across every listing and option that uses them (a combo uses both of its parts). Room = what those hours print in a week + on hand + printing now − already
           promised to open orders.
         </p>
-        <div className="mt-2 overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="text-left text-xs text-neutral-500">
-              <tr>
-                <th className="py-1 pr-2 font-medium">Part</th>
-                <th className="py-1 pr-2 font-medium">Rule</th>
-                <th className="py-1 pr-2 font-medium">Print h/week</th>
-                <th className="py-1 pr-2 text-right font-medium">Units/week</th>
-                <th className="py-1 pr-2 text-right font-medium">Promised</th>
-                <th className="py-1 text-right font-medium">Room</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
-              {[...r.pools.map((p) => ({ ...p, capped: true })), ...r.bufferParts.map((p) => ({ ...p, capped: false }) as Partial<Pool> & { partId: string; name: string; capped: boolean })].map((p) => (
-                <tr key={p.partId}>
-                  <td className="py-1.5 pr-2">{p.name}</td>
-                  <td className="py-1.5 pr-2">
-                    <select
-                      aria-label={`Rule for ${p.name}`}
-                      className={`${inputClass} !min-h-9 !w-28`}
-                      value={p.capped ? "capped" : "buffer"}
-                      onChange={(e) => savePart.mutate({ id: p.partId, stockRule: e.target.value as "buffer" | "capped" })}
-                    >
-                      <option value="buffer">Buffer</option>
-                      <option value="capped">Capped</option>
-                    </select>
-                  </td>
-                  <td className="py-1.5 pr-2">{p.capped ? <HoursInput pool={p as Pool} onSave={(h) => savePart.mutate({ id: p.partId, weeklyPrintHours: h })} /> : <span className="text-neutral-400">—</span>}</td>
-                  <td className="py-1.5 pr-2 text-right tabular-nums">{p.capped ? (p.perWeek ?? "—") : ""}</td>
-                  <td className="py-1.5 pr-2 text-right tabular-nums">{p.capped ? p.committed : ""}</td>
-                  <td className="py-1.5 text-right tabular-nums font-medium">
-                    {p.capped ? (p.room ?? "—") : ""}
-                    {p.capped && p.options! > 1 && <span className="block text-xs font-normal text-neutral-500">{p.options} options</span>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        {/* A list rather than a table, so it fits a phone: name, then the controls, then the numbers. */}
+        <ul className="mt-2 divide-y divide-neutral-100 text-sm dark:divide-neutral-800">
+          {[...r.pools.map((p) => ({ ...p, capped: true })), ...r.bufferParts.map((p) => ({ ...p, capped: false }) as Partial<Pool> & { partId: string; name: string; capped: boolean })].map((p) => (
+            <li key={p.partId} className="py-2">
+              <div className="font-medium">{p.name}</div>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <select
+                  aria-label={`Rule for ${p.name}`}
+                  className={`${inputClass} !min-h-9 !w-28`}
+                  value={p.capped ? "capped" : "buffer"}
+                  onChange={(e) => savePart.mutate({ id: p.partId, stockRule: e.target.value as "buffer" | "capped" })}
+                >
+                  <option value="buffer">Buffer</option>
+                  <option value="capped">Capped</option>
+                </select>
+                {p.capped && (
+                  <label className="flex items-center gap-1.5 text-neutral-600 dark:text-neutral-400">
+                    <HoursInput pool={p as Pool} onSave={(h) => savePart.mutate({ id: p.partId, weeklyPrintHours: h })} />
+                    print h/week
+                  </label>
+                )}
+              </div>
+              {p.capped && (
+                <div className="mt-1 text-xs text-neutral-500 tabular-nums">
+                  {p.perWeek == null ? (
+                    "Set weekly print hours to work out a limit."
+                  ) : (
+                    <>
+                      {p.perWeek} units/week · {p.onHand} on hand · {p.committed} promised ·{" "}
+                      <span className="font-semibold text-neutral-800 dark:text-neutral-200">room {p.room}</span>
+                      {p.options! > 1 && ` shared by ${p.options} options`}
+                    </>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
       </section>
 
       <SettingsCard s={r.settings} saving={saveSettings.isPending} onSave={(d) => saveSettings.mutate(d)} />
@@ -381,7 +380,7 @@ function SettingsCard({ s, saving, onSave }: { s: Report["settings"]; saving: bo
     <section className={card} aria-label="Buffer settings">
       <h2 className="font-semibold">Buffer settings</h2>
       <form
-        className="mt-2 grid gap-3 sm:grid-cols-4"
+        className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4"
         onSubmit={(e) => {
           e.preventDefault();
           onSave({ bufferDays: Math.round(Number(days)), minQty: Math.round(Number(min)), surgeFactor: Number(surge), topUpAt: Number(topUp) / 100 });
@@ -400,10 +399,10 @@ function SettingsCard({ s, saving, onSave }: { s: Report["settings"]; saving: bo
           <input className={inputClass} type="number" min="1" max="5" step="0.1" value={surge} onChange={(e) => setSurge(e.target.value)} />
         </label>
         <label className="text-sm">
-          Top up below (% of target)
+          Top up below %
           <input className={inputClass} type="number" min="10" max="100" value={topUp} onChange={(e) => setTopUp(e.target.value)} />
         </label>
-        <div className="sm:col-span-4">
+        <div className="col-span-2 sm:col-span-4">
           <Button type="submit" size="sm" disabled={saving}>
             Save
           </Button>
