@@ -204,8 +204,9 @@ export function Home() {
       </div>
 
       {/* Quick actions */}
-      <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 md:mx-0 md:flex-wrap md:px-0">
-        <Button variant="primary" icon="printer" onClick={() => setLogging(true)} className="shrink-0">
+      {/* Phones: Log a print full width, the rest two to a row (no sideways scrolling). Wider: one row. */}
+      <div className="grid grid-cols-2 gap-2 md:flex md:flex-wrap">
+        <Button variant="primary" icon="printer" onClick={() => setLogging(true)} className="col-span-2 shrink-0">
           Log a print
         </Button>
         <Link to="/expenses?receipt=1" className={btn("secondary", "md", "shrink-0")}>
@@ -235,13 +236,14 @@ export function Home() {
       {/* Needs attention */}
       {alerts.length > 0 ? (
         <Section title="Needs attention">
-          <div className="grid gap-2 md:grid-cols-2">
+          {/* grid-cols-1 = minmax(0, 1fr): a long detail line truncates instead of widening every card past the screen. */}
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
             {alerts.map((a, i) => (
-              <Link key={i} to={a.to} className={`flex min-h-14 items-center gap-3 rounded-xl border p-3 ${TONE[a.tone]}`}>
+              <Link key={i} to={a.to} className={`flex min-h-14 min-w-0 items-center gap-3 rounded-xl border p-3 ${TONE[a.tone]}`}>
                 <Icon name={a.icon} className="h-5 w-5 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <div className="font-semibold">{a.title}</div>
-                  <div className="truncate text-sm opacity-80">{a.detail}</div>
+                  <div className="line-clamp-2 text-sm break-words opacity-80">{a.detail}</div>
                 </div>
                 <Icon name="chevron" className="h-4 w-4 shrink-0 opacity-60" />
               </Link>
@@ -257,7 +259,7 @@ export function Home() {
 
       {/* Printers */}
       <Section title="Printers" link={{ to: "/queue", label: "Queue" }}>
-        <div className="grid gap-2.5 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
           {s.printers.printing.map((p) => {
             const done = p.minutesLeft <= 0;
             return (

@@ -189,9 +189,17 @@ async function etsyStockAlerts() {
       sellingOutNames: r.options
         .filter((o) => o.rule !== "digital" && o.current != null && (o.current === 0 || (o.daysLeft != null && o.daysLeft < 3)))
         .slice(0, 4)
-        .map((o) => `${o.title.slice(0, 40)}${o.combo.length ? ` (${o.label})` : ""}`),
+        .map((o) => `${shortTitle(o.title)}${o.combo.length ? ` (${o.label})` : ""}`),
     };
   } catch {
     return null;
   }
+}
+
+/** A listing title cut to its first words (before a "," or "|" where there is one), never mid-word. */
+function shortTitle(t: string, max = 36) {
+  const head = t.split(/\s*[|,]\s*/)[0];
+  if (head.length <= max) return head;
+  const cut = head.slice(0, max);
+  return `${cut.slice(0, cut.lastIndexOf(" ") > 15 ? cut.lastIndexOf(" ") : max)}…`;
 }
